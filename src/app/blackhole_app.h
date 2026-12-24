@@ -25,12 +25,11 @@ private:
 
     struct ModelInput
     {
-        char path[1024] = "models/porsche_911/scene.gltf";
-        char name[128] = "porsche_911";
+        char path[1024]{};
+        char name[128]{};
         glm::vec3 position{2.5f, 0.0240f, -2.0f};
         glm::vec3 rotation{0.0f};
-        // Scale the 6.233-unit export to about 4.63 units long.
-        glm::vec3 scale{0.743f};
+        glm::vec3 scale{1.0f};
     };
 
     bool load_model();

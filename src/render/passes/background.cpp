@@ -46,7 +46,7 @@ void BackgroundPass::init_background_pipelines()
 
     ComputeEffect sky{};
     sky.name = "sky";
-    sky.data.data1 = glm::vec4(0.1, 0.2, 0.4, 0.97);
+    sky.data.data1 = glm::vec4(0.1, 0.2, 0.4, 0.25);
 
     _backgroundEffects.push_back(gradient);
     _backgroundEffects.push_back(sky);

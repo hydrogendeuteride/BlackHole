@@ -55,6 +55,9 @@ set(BVH2_ENABLE_TESTS OFF CACHE BOOL "Disable BVH2 tests (offline builds)" FORCE
 
 option(VULKAN_ENGINE_USE_JOLT "Build with Jolt Physics (vendored in third_party/JoltPhysics)" ON)
 option(VULKAN_ENGINE_JOLT_DOUBLE_PRECISION "Build Jolt with double precision math (JPH_DOUBLE_PRECISION)" ON)
+# The renderer uses Vulkan directly. Jolt's optional GPU backends also require DXC.
+option(JPH_USE_VK "Build Jolt's Vulkan compute backend" OFF)
+option(JPH_USE_DX12 "Build Jolt's DirectX compute backend" OFF)
 option(VULKAN_ENGINE_BUILD_APP "Include the blackhole sample executable in the default build" ON)
 option(VULKAN_ENGINE_BUILD_TESTS "Build unit tests" OFF)
 
@@ -167,8 +170,17 @@ if(VULKAN_ENGINE_BUILD_SHADERS)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VULKAN_ENGINE_BUILD_SHADERS)
-    install(DIRECTORY "${VULKAN_ENGINE_SHADER_OUTPUT_DIR}/"
-        DESTINATION bin/shaders COMPONENT blackhole FILES_MATCHING PATTERN "*.spv")
-    install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/"
-        DESTINATION assets COMPONENT blackhole)
+    # Install only this build's shaders and the public runtime files.
+    foreach(shader IN LISTS SPIRV_BINARY_FILES)
+        file(RELATIVE_PATH relative "${VULKAN_ENGINE_SHADER_OUTPUT_DIR}" "${shader}")
+        get_filename_component(folder "${relative}" DIRECTORY)
+        install(FILES "${shader}"
+            DESTINATION "bin/shaders/${folder}" COMPONENT blackhole)
+    endforeach()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/package_files.txt)
+    file(STRINGS tools/package_files.txt package_files)
+    foreach(path IN LISTS package_files)
+        get_filename_component(folder "${path}" DIRECTORY)
+        install(FILES "${path}" DESTINATION "./${folder}" COMPONENT blackhole)
+    endforeach()
 endif()

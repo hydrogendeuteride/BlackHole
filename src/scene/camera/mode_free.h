@@ -1,6 +1,7 @@
 #pragma once
 
 #include <scene/camera/icamera_mode.h>
+#include <glm/vec3.hpp>
 
 struct FreeCameraSettings;
 

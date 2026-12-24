@@ -1,0 +1,27 @@
+HYG v4.1 — David Nash / Astronomy Nexus, CC BY-SA 4.0
+Filtered to 25,791 stars. See assets/stars/README.md.
+https://github.com/astronexus/HYG-Database/tree/c7f7f883fe678cc7680169a50ccd7dcc49b060ce/hyg
+
+CIE 1931 colour-matching functions — CIE, 2019, CC BY-SA 4.0
+Integrated into blackbody lookup tables. See tools/data/README.md.
+https://doi.org/10.25039/CIE.DS.xvudnb9b
+
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Pretendard — Kil Hyung-jin, SIL OFL 1.1 (assets/fonts/LICENSE.txt)
+
+Docklands 02 — Savva Zakharov, Poly Haven, CC0
+https://polyhaven.com/a/docklands_02
+
+Scene assets
+
+FREE 1975 Porsche 911 (930) Turbo — Lionsharp Studios, CC BY 4.0
+Textures converted to KTX2 and glTF image paths updated. See assets/models/porsche_911/license.txt.
+https://sketchfab.com/3d-models/free-1975-porsche-911-930-turbo-8568d9d14a994b9cae59499f0dbed21e
+https://creativecommons.org/licenses/by/4.0/
+
+Canary Wharf — Andreas Mischok, Poly Haven, CC0
+https://polyhaven.com/a/canary_wharf
+
+Software notices — third_party/ and licenses/
+KTX-Software — https://github.com/KhronosGroup/KTX-Software/blob/v4.4.2/LICENSE.md

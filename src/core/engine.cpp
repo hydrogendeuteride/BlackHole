@@ -307,7 +307,7 @@ void VulkanEngine::init()
     _swapchainManager = std::make_unique<SwapchainManager>();
 
     _window = SDL_CreateWindow(
-        "Vulkan Engine",
+        "Blackhole",
         SDL_WINDOWPOS_UNDEFINED,
         SDL_WINDOWPOS_UNDEFINED,
         _swapchainManager->windowExtent().width,

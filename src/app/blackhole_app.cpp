@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <stdexcept>
 
 void vk_engine_draw_debug_ui(VulkanEngine *engine);
@@ -79,18 +80,30 @@ void BlackholeApp::on_init(GameRuntime::Runtime &runtime)
     runtime.renderer()->ui()->clearDrawCallbacks();
     runtime.renderer()->ui()->addDrawCallback([this]() { draw_ui(); });
 
+    // The engine already queues the bundled Docklands environment.
+    const auto &assets = *runtime.renderer()->_assetManager;
     GameAPI::IBLPaths ibl;
-    ibl.specularCube = "assets/ibl/canary_wharf_4k.ktx2";
-    ibl.background = ibl.specularCube;
-    ibl.brdfLut = "assets/ibl/brdf_lut.ktx2";
-    if (!api.load_global_ibl(ibl))
+    ibl.specularCube = assets.assetPath("ibl/canary_wharf_4k.ktx2");
+    if (std::filesystem::is_regular_file(ibl.specularCube))
     {
-        throw std::runtime_error("Failed to queue the Canary Wharf environment");
+        ibl.background = ibl.specularCube;
+        ibl.brdfLut = assets.assetPath("ibl/brdf_lut.ktx2");
+        if (!api.load_global_ibl(ibl))
+        {
+            throw std::runtime_error("Failed to queue the Canary Wharf environment");
+        }
     }
     api.set_plain_background(false, glm::vec3(0.0f));
     api.set_sunlight_color(glm::vec3(1.0f), 0.0f);
 
-    if (!load_model()) throw std::runtime_error(_model_error);
+    ModelInput car{"models/porsche_911/scene.gltf", "porsche_911"};
+    if (std::filesystem::is_regular_file(assets.assetPath(car.path)))
+    {
+        // Scale the 6.233-unit export to about 4.63 units long.
+        car.scale = glm::vec3(0.743f);
+        _model_input = car;
+        load_model();
+    }
 
     reset_orbit(glm::dvec3(0.0, 0.7, 0.0));
 }

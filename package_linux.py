@@ -10,6 +10,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from tools.package_scene import copy_scene
+
 ROOT = Path(__file__).resolve().parent
 # These belong to the host OS / graphics driver installation.
 HOST_LIBS = re.compile(
@@ -27,15 +29,13 @@ def dependencies(executable: Path, env=None) -> dict[str, Path]:
 
 def copy_licenses(bundle: Path, libraries: dict[str, Path]) -> None:
     destination = bundle / "licenses"
-    for path in (ROOT / "third_party").rglob("*"):
-        if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")):
-            target = destination / "vendored" / path.relative_to(ROOT / "third_party")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
     # Installed dependencies may supply notices alongside their libraries.
     for name, path in libraries.items():
         prefix = path.resolve().parent.parent
         sources = [prefix / "share/doc/KTX-Software/html/license.html"] if name.startswith("libktx.") else []
+        if name.startswith(("libgcc_s.", "libstdc++.")):
+            sources.extend([Path("/usr/share/licenses/spdx/GPL-3.0-only.txt"),
+                            Path("/usr/share/common-licenses/GPL-3")])
         if shutil.which("pacman"):
             result = subprocess.run(["pacman", "-Qqo", str(path.resolve())],
                                     capture_output=True, text=True)
@@ -60,6 +60,7 @@ def create_package(build_dir: Path) -> None:
         subprocess.run(["cmake", "--install", str(build_dir), "--config", "Release",
                         "--component", "blackhole", "--prefix", str(bundle)],
                        check=True, stdout=subprocess.DEVNULL)
+        copy_scene(ROOT, bundle)
         executable = bundle / "bin/blackhole"
         # The build executable retains the paths needed to locate dependencies.
         cache = (build_dir / "CMakeCache.txt").read_text()

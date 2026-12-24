@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from tools.package_scene import copy_scene
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -31,7 +33,8 @@ def main():
     if args.build:
         subprocess.run([sys.executable, str(ROOT / 'build.py'), 'release', 'windows'],
                        cwd=ROOT, check=True)
-    for name in ('bin/blackhole.exe', 'bin/SDL2.dll', 'bin/ktx.dll', 'assets'):
+    runtime = (ROOT / 'tools/package_files.txt').read_text().splitlines()
+    for name in ('bin/blackhole.exe', 'bin/SDL2.dll', 'bin/ktx.dll', *runtime):
         if not (ROOT / name).exists():
             parser.error(f'missing: {name}')
     if not list((ROOT / 'bin/shaders').rglob('*.spv')):
@@ -43,10 +46,16 @@ def main():
         (package / 'bin').mkdir(parents=True)
         for source in [ROOT / 'bin/blackhole.exe', *(ROOT / 'bin').glob('*.dll')]:
             shutil.copy2(source, package / 'bin' / source.name)
-        shutil.copytree(ROOT / 'bin/shaders', package / 'bin/shaders')
-        shutil.copytree(ROOT / 'assets', package / 'assets')
-        if (ROOT / 'imgui.ini').exists():
-            shutil.copy2(ROOT / 'imgui.ini', package / 'imgui.ini')
+        for name in runtime:
+            target = package / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, target)
+        copy_scene(ROOT, package)
+        for shader in (ROOT / 'shaders').rglob('*'):
+            if shader.suffix in ('.vert', '.frag', '.comp'):
+                path = Path('bin') / (str(shader.relative_to(ROOT)) + '.spv')
+                (package / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / path, package / path)
         (package / 'run.cmd').write_text(
             '@echo off\nsetlocal\ncd /d "%~dp0"\n'
             'set "VKG_ASSET_ROOT=%~dp0"\n'

@@ -36,6 +36,7 @@ __pycache__/
 !/assets/stars/
 
 # Local planning and diagnostic captures
+/docs/
 /debug*.png
 /plan*.md
 /review*.md

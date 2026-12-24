@@ -32,35 +32,15 @@ namespace
     std::atomic_bool g_crash_exception_logged{false};
 #endif
 
-    enum class EntryMode
-    {
-        Legacy,
-        Sc
-    };
-
     struct StartupOptions
     {
-        EntryMode mode{EntryMode::Sc};
         std::string log_output{"both"};
         std::string log_level{"info"};
     };
 
-    void set_entry_mode(StartupOptions &options, const std::string &value)
-    {
-        if (value == "legacy")
-        {
-            options.mode = EntryMode::Legacy;
-        }
-        else if (value == "sc")
-        {
-            options.mode = EntryMode::Sc;
-        }
-    }
-
     StartupOptions parse_startup_options(int argc, char *argv[])
     {
         StartupOptions options{};
-        constexpr std::string_view mode_prefix = "--mode=";
         constexpr std::string_view log_prefix  = "--log=";
         constexpr std::string_view loglevel_prefix = "--log-level=";
 
@@ -73,11 +53,7 @@ namespace
             }
 
             const std::string value(arg);
-            if (value.rfind(mode_prefix.data(), 0) == 0)
-            {
-                set_entry_mode(options, value.substr(mode_prefix.size()));
-            }
-            else if (value.rfind(log_prefix.data(), 0) == 0)
+            if (value.rfind(log_prefix.data(), 0) == 0)
             {
                 options.log_output = value.substr(log_prefix.size());
             }
@@ -497,14 +473,6 @@ namespace
         std::error_code ec;
         std::filesystem::current_path(paths.root, ec);
     }
-
-    int run_application(const StartupOptions &options)
-    {
-        (void)options;
-        BlackholeApp app;
-        app.run();
-        return 0;
-    }
 } // namespace
 
 int main(int argc, char *argv[])
@@ -531,7 +499,8 @@ int main(int argc, char *argv[])
     int exit_code = 0;
     try
     {
-        exit_code = run_application(options);
+        BlackholeApp app;
+        app.run();
     }
     catch (const std::exception &e)
     {

@@ -292,6 +292,16 @@ if(_KTX_USE_FALLBACK)
   endif()
   target_include_directories(vulkan_engine PUBLIC "${KTX_INCLUDE_DIR}")
   target_link_libraries(vulkan_engine PUBLIC "${KTX_LIBRARY}")
+  if(WIN32)
+    # TARGET_RUNTIME_DLLS cannot infer a DLL from a raw import library.
+    get_filename_component(ktx_lib_dir "${KTX_LIBRARY}" DIRECTORY)
+    find_file(KTX_DLL ktx.dll PATHS "${ktx_lib_dir}/../bin" "${ktx_lib_dir}" NO_DEFAULT_PATH)
+    if(KTX_DLL)
+      add_custom_command(TARGET blackhole POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KTX_DLL}" "$<TARGET_FILE_DIR:blackhole>"
+        VERBATIM)
+    endif()
+  endif()
 else()
   target_link_libraries(vulkan_engine PUBLIC "${_KTX_CMAKE_TARGET}")
 endif()
