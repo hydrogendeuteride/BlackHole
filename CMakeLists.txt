@@ -49,13 +49,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${_vulkan_engine_out_root}/lib${_vulkan_engi
 unset(_vulkan_engine_out_root)
 unset(_vulkan_engine_cfg_dir)
 
-# Third-party deps are vendored; keep builds offline-friendly by default.
-# BVH2's CMake enables tests by default, which would FetchContent googletest.
-set(BVH2_ENABLE_TESTS OFF CACHE BOOL "Disable BVH2 tests (offline builds)" FORCE)
-
-if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
-    option(VULKAN_ENGINE_BUILD_APP "Build the blackhole sample executable" ON)
-endif()
+option(VULKAN_ENGINE_BUILD_APP "Build the blackhole executable" ON)
 option(VULKAN_ENGINE_USE_JOLT "Build with Jolt Physics (vendored in third_party/JoltPhysics)" "${VULKAN_ENGINE_BUILD_APP}")
 option(VULKAN_ENGINE_JOLT_DOUBLE_PRECISION "Build Jolt with double precision math (JPH_DOUBLE_PRECISION)" ON)
 # The renderer uses Vulkan directly. Jolt's optional GPU backends also require DXC.
@@ -63,80 +57,27 @@ option(JPH_USE_VK "Build Jolt's Vulkan compute backend" OFF)
 option(JPH_USE_DX12 "Build Jolt's DirectX compute backend" OFF)
 option(VULKAN_ENGINE_BUILD_TESTS "Build unit tests" OFF)
 
-set(VULKAN_RENDERER_SOURCE_DIR "" CACHE PATH "Override the shared Vulkan renderer")
+set(VULKAN_RENDERER_SOURCE_DIR "" CACHE PATH "Override the QuaternionEngine submodule")
 if(NOT VULKAN_RENDERER_SOURCE_DIR)
-    foreach(candidate IN ITEMS "../QuaternionEngine" "external/QuaternionEngine")
-        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${candidate}/src/cmake/renderer_features.cmake")
-            get_filename_component(VULKAN_RENDERER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${candidate}" ABSOLUTE)
-            break()
-        endif()
-    endforeach()
+    set(VULKAN_RENDERER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/external/QuaternionEngine")
 endif()
-if(VULKAN_ENGINE_BUILD_APP AND VULKAN_RENDERER_SOURCE_DIR)
-    function(add_external_renderer)
-        set(VULKAN_ENGINE_BUILD_APP OFF)
-        set(VULKAN_ENGINE_BUILD_TESTS OFF)
-        set(VULKAN_ENGINE_OUTPUT_TO_SOURCE_ROOT OFF)
-        # The app compiles both shader sets into its own output directory.
-        set(VULKAN_ENGINE_BUILD_SHADERS OFF)
-        if(NOT DEFINED VULKAN_RENDERER_FEATURES OR VULKAN_RENDERER_FEATURES STREQUAL "AUTO")
-            set(VULKAN_RENDERER_FEATURES MESH SHADOWS SSR)
-        endif()
-        add_subdirectory("${VULKAN_RENDERER_SOURCE_DIR}" renderer)
-    endfunction()
-    add_external_renderer()
-else()
-    option(VULKAN_ENGINE_NATIVE_CPU "Optimize x86 code for the build host instead of the AVX2 target" OFF)
-
-    add_library(vulkan_engine_cpu_options INTERFACE)
-    add_library(vulkan_engine::cpu_options ALIAS vulkan_engine_cpu_options)
-
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$")
-        if(MSVC)
-            if(VULKAN_ENGINE_NATIVE_CPU AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-                target_compile_options(vulkan_engine_cpu_options INTERFACE /clang:-march=native)
-            else()
-                target_compile_options(vulkan_engine_cpu_options INTERFACE /arch:AVX2)
-            endif()
-        elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-            if(VULKAN_ENGINE_NATIVE_CPU)
-                target_compile_options(vulkan_engine_cpu_options INTERFACE -march=native)
-            else()
-                target_compile_options(vulkan_engine_cpu_options INTERFACE
-                    -mavx2 -mbmi -mpopcnt -mlzcnt -mf16c -mfma)
-            endif()
-        endif()
-    endif()
-
-    if(VULKAN_ENGINE_USE_JOLT)
-        # The shared CPU options let Jolt detect the enabled ISA from compiler macros.
-        foreach(_JOLT_FEATURE SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
-            set(USE_${_JOLT_FEATURE} OFF CACHE BOOL "Let compiler flags select Jolt ${_JOLT_FEATURE}" FORCE)
-        endforeach()
-    endif()
-
-    add_subdirectory(third_party EXCLUDE_FROM_ALL)
-
-    if(VULKAN_ENGINE_USE_JOLT AND TARGET Jolt AND
-       CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$" AND
-       CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        # Jolt's AVX double-precision types can emit aligned 32-byte stack stores in
-        # shape casts. SysV callers only guarantee 16-byte stack alignment.
-        target_compile_options(Jolt PUBLIC -mstackrealign)
-    endif()
-
-    if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
-        foreach(_SDL_TARGET IN ITEMS SDL2 SDL2-static)
-            if(TARGET ${_SDL_TARGET})
-                target_link_options(${_SDL_TARGET} PRIVATE /DEFAULTLIB:ucrt.lib /DEFAULTLIB:vcruntime.lib)
-                # clang-cl can conflict on SDL_endian.h _m_prefetch shim; mark pseudo-header as present for consumers.
-                target_compile_definitions(${_SDL_TARGET} INTERFACE __PRFCHWINTRIN_H=1)
-            endif()
-        endforeach()
-    endif()
+if(NOT EXISTS "${VULKAN_RENDERER_SOURCE_DIR}/third_party/SDL/CMakeLists.txt")
+    message(FATAL_ERROR "Initialize QuaternionEngine with git submodule update --init --recursive external/QuaternionEngine")
+endif()
+if(NOT DEFINED VULKAN_RENDERER_FEATURES OR VULKAN_RENDERER_FEATURES STREQUAL "AUTO")
+    set(VULKAN_RENDERER_FEATURES MESH SHADOWS SSR)
 endif()
 
-add_subdirectory(src)
+function(add_external_renderer)
+    set(VULKAN_ENGINE_OUTPUT_TO_SOURCE_ROOT OFF)
+    set(VULKAN_ENGINE_BUILD_SHADERS OFF)
+    add_subdirectory("${VULKAN_RENDERER_SOURCE_DIR}" renderer)
+endfunction()
+add_external_renderer()
+
+if(VULKAN_ENGINE_BUILD_APP)
+    add_subdirectory(src)
+endif()
 
 if (VULKAN_ENGINE_BUILD_TESTS AND EXISTS "${PROJECT_SOURCE_DIR}/tests/CMakeLists.txt")
     enable_testing()

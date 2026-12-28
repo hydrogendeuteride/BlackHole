@@ -145,11 +145,18 @@ def main() -> int:
     glslc = find_glslc(args.glslc)
 
     configured = not (args.all or args.in_place) and args.shader_dir == "shaders"
+    manifest = output_dir / "shaders.txt"
+    renderer_path = output_dir / "renderer-shaders.txt"
     sources = collect_sources(shader_dir, output_dir if configured else None)
     renderer_dir = shader_dir
-    renderer_path = output_dir / "renderer-shaders.txt"
-    if configured and (output_dir / "shaders.txt").is_file() and renderer_path.is_file():
-        renderer_dir = Path(renderer_path.read_text(encoding="utf-8").strip())
+    if args.shader_dir == "shaders":
+        renderer_dir = repo_root / "external/QuaternionEngine/shaders"
+        if configured and manifest.is_file() and renderer_path.is_file():
+            renderer_dir = Path(renderer_path.read_text(encoding="utf-8").strip())
+        if not renderer_dir.is_dir():
+            sys.exit(f"Renderer shader directory not found: {renderer_dir}")
+        if not configured or not manifest.is_file():
+            sources.extend(shader_dir / src.relative_to(renderer_dir) for src in collect_sources(renderer_dir))
     if not sources:
         if not args.quiet:
             print(f"No shaders found under {shader_dir}")
@@ -159,7 +166,7 @@ def main() -> int:
     for src in sources:
         rel = src.relative_to(shader_dir)
         root = shader_dir if rel.parts[0] == "blackhole" else renderer_dir
-        rc = compile_one(glslc, root / rel, root, output_dir, args)
+        rc = compile_one(glslc, root / rel, root, root if args.in_place else output_dir, args)
         if rc != 0:
             failed += 1
 

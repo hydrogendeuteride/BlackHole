@@ -1,4 +1,5 @@
 """Generate the disk's CIE 1931 / Planck LUT. No runtime spectral integration."""
+import argparse
 import csv
 import hashlib
 import math
@@ -23,6 +24,9 @@ def spectrum_xyz(rows, temperature):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stellar-output", type=Path, help="Also generate a particle star table at this path")
+    args = parser.parse_args()
     raw = DATA.read_bytes()
     # The published checksum uses CRLF; Git checkouts may normalize to LF.
     canonical = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
@@ -65,6 +69,12 @@ def main():
     cpp += ["        {" + ", ".join(f"{c:.9f}f" for c in v) + "}," for v in values]
     cpp += ["    };", "}", ""]
     header.write_text("\n".join(cpp), encoding="utf-8")
+    if args.stellar_output:
+        write_stars(args.stellar_output, lines, values)
+    print(f"Generated {COUNT} temperatures from {len(rows)} CIE samples: {target}")
+
+
+def write_stars(target, lines, values):
     # Small vertex-shader table for particle stars, sampled from the same LUT.
     stars = [lines[0], *lines[1:3], "// Unit luminance, signed linear sRGB.",
              "const vec3 blackbody[24] = vec3[]("]
@@ -76,8 +86,7 @@ def main():
         stars.append("    vec3(" + ", ".join(f"{c:.7f}" for c in rgb) + ")" +
                      ("," if i < 23 else "") + f" // {temp:.0f} K")
     stars += [");", ""]
-    (ROOT / "shaders/common/stellar_colors.glsl").write_text("\n".join(stars), encoding="utf-8")
-    print(f"Generated {COUNT} temperatures from {len(rows)} CIE samples: {target}")
+    target.write_text("\n".join(stars), encoding="utf-8")
 
 
 if __name__ == "__main__":

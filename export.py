@@ -38,6 +38,8 @@ def main():
     for name in ('bin/blackhole.exe', 'bin/SDL2.dll', 'bin/ktx.dll', *runtime):
         if not (ROOT / name).exists():
             parser.error(f'missing: {name}')
+    if not (ROOT / 'bin/shaders/shaders.txt').is_file():
+        parser.error('missing shader manifest; rebuild blackhole')
     sources = collect_sources(ROOT / 'shaders', ROOT / 'bin/shaders')
     shaders = [Path('bin') / (str(src.relative_to(ROOT)) + '.spv') for src in sources]
     if Path('bin/shaders/blackhole/blackhole.frag.spv') not in shaders:
