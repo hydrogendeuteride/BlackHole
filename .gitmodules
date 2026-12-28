@@ -1,3 +1,3 @@
-[submodule "external/QuaternionEngine"]
-	path = external/QuaternionEngine
+[submodule "renderer"]
+	path = renderer
 	url = https://github.com/hydrogendeuteride/QuaternionEngine.git

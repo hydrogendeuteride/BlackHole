@@ -150,7 +150,7 @@ def main() -> int:
     sources = collect_sources(shader_dir, output_dir if configured else None)
     renderer_dir = shader_dir
     if args.shader_dir == "shaders":
-        renderer_dir = repo_root / "external/QuaternionEngine/shaders"
+        renderer_dir = repo_root / "renderer/shaders"
         if configured and manifest.is_file() and renderer_path.is_file():
             renderer_dir = Path(renderer_path.read_text(encoding="utf-8").strip())
         if not renderer_dir.is_dir():
