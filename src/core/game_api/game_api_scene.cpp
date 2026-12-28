@@ -290,6 +290,7 @@ bool Engine::remove_mesh_instance(const std::string& name)
     return removed;
 }
 
+#if VKR_EFFECTS
 bool Engine::set_decal(const std::string& name, const Decal& decal)
 {
     if (!_engine || !_engine->_sceneManager)
@@ -355,6 +356,7 @@ void Engine::clear_decals()
         _engine->_sceneManager->clearDecals();
     }
 }
+#endif
 
 bool Engine::get_mesh_instance_transform(const std::string& name, Transform& out) const
 {

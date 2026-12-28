@@ -58,6 +58,7 @@ public:
     void shutdown();
 
     void reset();
+    void trim_cache();
 
     RGImageHandle add_imported(const RGImportedImageDesc& d);
     RGImageHandle add_transient(const RGImageDesc& d);
@@ -93,6 +94,7 @@ private:
         VkExtent2D extent{0, 0};
         uint32_t depth = 1;
         VkImageUsageFlags usage = 0;
+        uint32_t last_used = 0;
         AllocatedImage allocation{};
     };
 
@@ -101,6 +103,7 @@ private:
         VkDeviceSize size = 0;
         VkBufferUsageFlags usage = 0;
         VmaMemoryUsage memoryUsage = VMA_MEMORY_USAGE_UNKNOWN;
+        uint32_t last_used = 0;
         AllocatedBuffer allocation{};
     };
 

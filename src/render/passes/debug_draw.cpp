@@ -48,7 +48,7 @@ void DebugDrawPass::init(EngineContext *context)
         return;
     }
 
-    const VkFormat ldrFormat = _context->getSwapchain()->swapchainImageFormat();
+    const VkFormat ldrFormat = SwapchainManager::sdr_format;
     const VkFormat hdrFormat = _context->getSwapchain()->drawImage().imageFormat;
     const VkFormat depthFormat = _context->getSwapchain()->depthImage().imageFormat;
 

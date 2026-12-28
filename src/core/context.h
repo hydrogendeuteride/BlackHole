@@ -365,6 +365,7 @@ public:
     AssetManager* assets = nullptr;              // non-owning pointer to central AssetManager
 
     // Runtime settings visible to passes/shaders
+    RendererConfig renderer{};
     ShadowSettings shadowSettings{};
     bool enableSSR = false;                      // optional screen-space reflections toggle
     // Reflection mode for SSR/RT reflections; encoded into sceneData.rtOptions.w

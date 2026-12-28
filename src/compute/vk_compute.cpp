@@ -204,7 +204,7 @@ void ComputeManager::dispatch(VkCommandBuffer cmd, const std::string &pipelineNa
 
     if (!dispatchInfo.bindings.empty())
     {
-        VkDescriptorSet descriptorSet = allocateDescriptorSet(pipeline, dispatchInfo.bindings);
+        VkDescriptorSet descriptorSet = allocateDescriptorSet(cmd, pipeline);
         updateDescriptorSet(descriptorSet, dispatchInfo.bindings);
 
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.getLayout(),
@@ -466,6 +466,15 @@ void ComputeManager::copyBuffer(VkCommandBuffer cmd, VkBuffer src, VkBuffer dst,
 
 bool ComputeManager::createPipeline(const std::string &name, const ComputePipelineCreateInfo &createInfo)
 {
+    auto pipeline = buildPipeline(createInfo);
+    if (!pipeline.isValid())
+        return false;
+    pipelines.emplace(name, std::move(pipeline));
+    return true;
+}
+
+ComputePipeline ComputeManager::buildPipeline(const ComputePipelineCreateInfo &createInfo)
+{
     ComputePipeline computePipeline;
     computePipeline.device = context->getDevice()->device();
 
@@ -473,7 +482,7 @@ bool ComputeManager::createPipeline(const std::string &name, const ComputePipeli
     if (!vkutil::load_shader_module(createInfo.shaderPath.c_str(), context->getDevice()->device(), &shaderModule))
     {
         Logger::error("Failed to load compute shader: {}", createInfo.shaderPath);
-        return false;
+        return {};
     }
 
     if (!createInfo.descriptorTypes.empty())
@@ -544,20 +553,20 @@ bool ComputeManager::createPipeline(const std::string &name, const ComputePipeli
 
     vkDestroyShaderModule(context->getDevice()->device(), shaderModule, nullptr);
 
-    pipelines[name] = std::move(computePipeline);
-
-    return true;
+    return computePipeline;
 }
 
-VkDescriptorSet ComputeManager::allocateDescriptorSet(const ComputePipeline &pipeline,
-                                                      const std::vector<ComputeBinding> & /*bindings*/)
+VkDescriptorSet ComputeManager::allocateDescriptorSet(VkCommandBuffer cmd, const ComputePipeline &pipeline)
 {
     if (pipeline.descriptorLayout == VK_NULL_HANDLE)
     {
         return VK_NULL_HANDLE;
     }
 
-    return descriptorAllocator.allocate(context->getDevice()->device(), pipeline.descriptorLayout);
+    // The runtime resets this pool only after the frame fence signals.
+    auto *frame = context->currentFrame;
+    auto &allocator = frame && frame->_mainCommandBuffer == cmd ? frame->_frameDescriptors : descriptorAllocator;
+    return allocator.allocate(context->getDevice()->device(), pipeline.descriptorLayout);
 }
 
 void ComputeManager::updateDescriptorSet(VkDescriptorSet descriptorSet, const std::vector<ComputeBinding> &bindings)

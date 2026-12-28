@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/display.h"
+
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <string>
@@ -680,6 +682,8 @@ struct WindowSettings
     uint32_t logical_width{1920};
     uint32_t logical_height{1080};
     float render_scale{1.0f};
+    render_output::Output output{render_output::Output::SDR};
+    render_output::Output active_output{render_output::Output::SDR}; // May fall back on this display.
 };
 
 struct DisplayInfo
@@ -937,6 +941,7 @@ public:
     // Clear all IBL volumes
     void clear_ibl_volumes();
 
+#if VKR_MESH
     // ------------------------------------------------------------------------
     // Objects / Instances
     // ------------------------------------------------------------------------
@@ -993,6 +998,7 @@ public:
                                 const PrimitiveMaterial& material,
                                 const TransformD& transform);
 
+#if VKR_EFFECTS
     // Mesh VFX material profiles (procedural/primitive meshes).
     bool create_or_update_mesh_vfx_material(const std::string& materialName,
                                             const MeshVfxMaterialSettings& settings);
@@ -1001,6 +1007,7 @@ public:
     bool remove_mesh_vfx_material(const std::string& materialName);
     bool apply_mesh_vfx_material_to_primitive(const std::string& primitiveName,
                                               const std::string& materialName);
+#endif
 
     // Blackbody emission material profiles (procedural/primitive meshes).
     bool create_or_update_blackbody_material(const std::string& materialName,
@@ -1019,12 +1026,14 @@ public:
     // Remove mesh instance (primitives or custom meshes)
     bool remove_mesh_instance(const std::string& name);
 
+#if VKR_EFFECTS
     // Deferred decals (projected into G-Buffer normal/albedo, max 128 active).
     bool set_decal(const std::string& name, const Decal& decal);
     bool get_decal(const std::string& name, Decal& out) const;
     bool remove_decal(const std::string& name);
     size_t get_decal_count() const;
     void clear_decals();
+#endif
 
     // Get/set mesh instance transform
     bool get_mesh_instance_transform(const std::string& name, Transform& out) const;
@@ -1041,7 +1050,9 @@ public:
 
     // Clear all dynamic instances
     void clear_all_instances();
+#endif
 
+#if VKR_PLANET
     // ------------------------------------------------------------------------
     // Planets
     // ------------------------------------------------------------------------
@@ -1124,7 +1135,9 @@ public:
     // Sun angular radius for soft planet->scene shadows.
     void set_sun_shadow_settings(const SunShadowSettings &settings);
     SunShadowSettings get_sun_shadow_settings() const;
+#endif
 
+#if VKR_MESH
     // ------------------------------------------------------------------------
     // Animation
     // ------------------------------------------------------------------------
@@ -1149,6 +1162,7 @@ public:
     bool set_instance_node_offset(const std::string& instanceName, const std::string& nodeName, const glm::mat4& offset);
     bool clear_instance_node_offset(const std::string& instanceName, const std::string& nodeName);
     void clear_all_instance_node_offsets(const std::string& instanceName);
+#endif
 
     // ------------------------------------------------------------------------
     // Lighting - Directional (Sunlight)
@@ -1290,8 +1304,10 @@ public:
     void set_chase_camera_settings(const ChaseCameraSettings& settings);
     ChaseCameraSettings get_chase_camera_settings() const;
 
+#if VKR_MESH
     // Convenience: set Orbit/Follow/Chase target from the engine's last pick.
     bool set_camera_target_from_last_pick();
+#endif
 
     // Align orbit camera's reference up vector to the target's local up (Y axis).
     void align_orbit_camera_up_to_target();
@@ -1340,6 +1356,7 @@ public:
 
     Stats get_stats() const;
 
+#if VKR_EFFECTS
     // ------------------------------------------------------------------------
     // Volumetrics (Cloud/Smoke/Flame)
     // ------------------------------------------------------------------------
@@ -1371,7 +1388,9 @@ public:
 
     void set_rocket_plume_noise_texture_path(const std::string& assetPath);
     std::string get_rocket_plume_noise_texture_path() const;
+#endif
 
+#if VKR_PARTICLES
     // ------------------------------------------------------------------------
     // Particle Systems
     // ------------------------------------------------------------------------
@@ -1401,7 +1420,9 @@ public:
 
     // Preload a VFX texture (e.g., "vfx/flame.ktx2")
     void preload_particle_texture(const std::string& assetPath);
+#endif
 
+#if VKR_MESH
     // ------------------------------------------------------------------------
     // Picking / Selection
     // ------------------------------------------------------------------------
@@ -1633,6 +1654,7 @@ public:
                          const glm::vec4& color = glm::vec4(1.0f),
                          float duration_seconds = 0.0f,
                          bool depth_tested = true);
+#endif
 
 private:
     VulkanEngine* _engine;

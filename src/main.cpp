@@ -1,12 +1,14 @@
 #include "app/blackhole_app.h"
-#include "core/assets/locator.h"
-#include "core/util/logger.h"
+#include <core/assets/locator.h>
+#include <core/util/logger.h>
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +36,10 @@ namespace
 
     struct StartupOptions
     {
+        BlackholeApp::Output output = BlackholeApp::Output::SDR;
+        std::string capture_path;
+        bool verify_display = false;
+        bool video_hdr = false;
         std::string log_output{"both"};
         std::string log_level{"info"};
     };
@@ -53,7 +59,26 @@ namespace
             }
 
             const std::string value(arg);
-            if (value.rfind(log_prefix.data(), 0) == 0)
+            if (value == "--hdr")
+                options.output = BlackholeApp::Output::ScRGB;
+            else if (value == "--hdr10")
+                options.output = BlackholeApp::Output::HDR10;
+            else if (value == "--p3")
+                options.output = BlackholeApp::Output::DisplayP3;
+            else if (value == "--verify-display")
+                options.verify_display = true;
+            else if (value == "--capture")
+            {
+                if (++i >= argc) throw std::invalid_argument("--capture requires a PPM output path");
+                options.capture_path = std::filesystem::absolute(argv[i]).string();
+            }
+            else if (value == "--video")
+            {
+                if (++i >= argc || (std::string_view(argv[i]) != "hdr" && std::string_view(argv[i]) != "sdr"))
+                    throw std::invalid_argument("--video requires hdr or sdr");
+                options.video_hdr = std::string_view(argv[i]) == "hdr";
+            }
+            else if (value.rfind(log_prefix.data(), 0) == 0)
             {
                 options.log_output = value.substr(log_prefix.size());
             }
@@ -477,9 +502,17 @@ namespace
 
 int main(int argc, char *argv[])
 {
+    StartupOptions options;
+    try
+    {
+        options = parse_startup_options(argc, argv);
+    }
+    catch (const std::exception &e)
+    {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
     set_project_work_dir(argc, argv);
-
-    const StartupOptions options = parse_startup_options(argc, argv);
 
     // Initialize logger from command-line options
     {
@@ -499,8 +532,8 @@ int main(int argc, char *argv[])
     int exit_code = 0;
     try
     {
-        BlackholeApp app;
-        app.run();
+        BlackholeApp app(options.video_hdr);
+        if (!app.run(options.output, options.capture_path, options.verify_display)) exit_code = 1;
     }
     catch (const std::exception &e)
     {

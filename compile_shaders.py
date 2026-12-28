@@ -66,6 +66,7 @@ def parse_args():
     )
     p.add_argument("--shader-dir", default="shaders", help="Shader source directory (default: shaders).")
     p.add_argument("--output-dir", default="bin/shaders", help="SPIR-V output directory (default: bin/shaders).")
+    p.add_argument("--all", action="store_true", help="Ignore the configured shader list and compile every shader.")
     p.add_argument("--in-place", action="store_true", help="Write .spv files next to shader sources.")
     p.add_argument("--glslc", default=None, help="Path to glslc (default: auto-detect).")
     p.add_argument("--target-env", default="vulkan1.3", help="Vulkan target env for glslc (default: vulkan1.3).")
@@ -74,7 +75,16 @@ def parse_args():
     return p.parse_args()
 
 
-def collect_sources(shader_dir: Path):
+def collect_sources(shader_dir: Path, output_dir: Path = None):
+    manifest = output_dir / "shaders.txt" if output_dir else None
+    if manifest and manifest.is_file():
+        sources = []
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            path = Path(line)
+            if path.anchor or ".." in path.parts or path.suffix not in SHADER_EXTS:
+                raise ValueError(f"Invalid shader path in {manifest}: {line}")
+            sources.append(shader_dir / path)
+        return sources
     return sorted([p for p in shader_dir.rglob("*") if p.is_file() and p.suffix.lower() in SHADER_EXTS])
 
 
@@ -134,7 +144,12 @@ def main() -> int:
 
     glslc = find_glslc(args.glslc)
 
-    sources = collect_sources(shader_dir)
+    configured = not (args.all or args.in_place) and args.shader_dir == "shaders"
+    sources = collect_sources(shader_dir, output_dir if configured else None)
+    renderer_dir = shader_dir
+    renderer_path = output_dir / "renderer-shaders.txt"
+    if configured and (output_dir / "shaders.txt").is_file() and renderer_path.is_file():
+        renderer_dir = Path(renderer_path.read_text(encoding="utf-8").strip())
     if not sources:
         if not args.quiet:
             print(f"No shaders found under {shader_dir}")
@@ -142,7 +157,9 @@ def main() -> int:
 
     failed = 0
     for src in sources:
-        rc = compile_one(glslc, src, shader_dir, output_dir, args)
+        rel = src.relative_to(shader_dir)
+        root = shader_dir if rel.parts[0] == "blackhole" else renderer_dir
+        rc = compile_one(glslc, root / rel, root, output_dir, args)
         if rc != 0:
             failed += 1
 

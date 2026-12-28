@@ -112,16 +112,16 @@ void ImGuiPass::execute(VkCommandBuffer)
     // ImGui is executed via the render graph now.
 }
 
-void ImGuiPass::register_graph(RenderGraph *graph, RGImageHandle swapchainHandle)
+void ImGuiPass::register_graph(RenderGraph *graph, RGImageHandle swapchainHandle, bool clear)
 {
     if (!graph || !swapchainHandle.valid()) return;
 
     graph->add_pass(
         "ImGui",
         RGPassType::Graphics,
-        [swapchainHandle](RGPassBuilder &builder, EngineContext *)
+        [swapchainHandle, clear](RGPassBuilder &builder, EngineContext *)
         {
-            builder.write_color(swapchainHandle, false, {});
+            builder.write_color(swapchainHandle, clear, {});
         },
         [this, swapchainHandle](VkCommandBuffer cmd, const RGPassResources &res, EngineContext *ctx)
         {

@@ -80,19 +80,13 @@ void GLTFMetallic_Roughness::build_pipelines(VulkanEngine *engine)
     };
     engine->_pipelineManager->registerGraphics("mesh.transparent", transparentInfo);
 
-    GraphicsPipelineCreateInfo meshVfxInfo = opaqueInfo;
-    meshVfxInfo.fragmentShaderPath = engine->_context->getAssets()->shaderPath("materials/mesh_vfx.frag.spv");
-    meshVfxInfo.configure = [engine](PipelineBuilder &b) {
-        b.set_input_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-        b.set_polygon_mode(VK_POLYGON_MODE_FILL);
-        b.set_cull_mode(VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE);
-        b.set_multisampling_none();
-        b.enable_blending_alphablend();
-        b.enable_depthtest(false, VK_COMPARE_OP_GREATER_OR_EQUAL);
-        b.set_color_attachment_format(engine->_swapchainManager->drawImage().imageFormat);
-        b.set_depth_format(engine->_swapchainManager->depthImage().imageFormat);
-    };
-    engine->_pipelineManager->registerGraphics("mesh.vfx", meshVfxInfo);
+    if (engine->_context->renderer.effects)
+    {
+        GraphicsPipelineCreateInfo meshVfxInfo = transparentInfo;
+        meshVfxInfo.fragmentShaderPath = engine->_context->getAssets()->shaderPath("materials/mesh_vfx.frag.spv");
+        engine->_pipelineManager->registerGraphics("mesh.vfx", meshVfxInfo);
+        meshVfxPipeline = engine->_pipelineManager->getMaterialPipeline("mesh.vfx");
+    }
 
     GraphicsPipelineCreateInfo gbufferInfo{};
     gbufferInfo.vertexShaderPath = engine->_context->getAssets()->shaderPath("materials/mesh.vert.spv");
@@ -121,10 +115,8 @@ void GLTFMetallic_Roughness::build_pipelines(VulkanEngine *engine)
 
     // Keep emptySetLayout until clear_resources()
 
-    engine->_pipelineManager->getMaterialPipeline("mesh.opaque", opaquePipeline);
-    engine->_pipelineManager->getMaterialPipeline("mesh.transparent", transparentPipeline);
-    engine->_pipelineManager->getMaterialPipeline("mesh.vfx", meshVfxPipeline);
-    engine->_pipelineManager->getMaterialPipeline("mesh.gbuffer", gBufferPipeline);
+    transparentPipeline = engine->_pipelineManager->getMaterialPipeline("mesh.transparent");
+    gBufferPipeline = engine->_pipelineManager->getMaterialPipeline("mesh.gbuffer");
 }
 
 void GLTFMetallic_Roughness::clear_resources(VkDevice device) const
@@ -141,18 +133,20 @@ MaterialInstance GLTFMetallic_Roughness::write_material(VkDevice device, Materia
     matData.passType = pass;
     if (pass == MaterialPass::Transparent)
     {
-        matData.pipeline = &transparentPipeline;
+        matData.pipeline = transparentPipeline;
     }
     else if (pass == MaterialPass::MeshVFX)
     {
-        matData.pipeline = &meshVfxPipeline;
+        matData.pipeline = meshVfxPipeline;
     }
     else
     {
-        matData.pipeline = &gBufferPipeline;
+        matData.pipeline = gBufferPipeline;
     }
 
     matData.materialSet = descriptorAllocator.allocate(device, materialLayout);
+    matData.spareSet = descriptorAllocator.allocate(device, materialLayout);
+    matData.bindingCount = 7;
 
     DescriptorWriter writer;
     writer.clear();

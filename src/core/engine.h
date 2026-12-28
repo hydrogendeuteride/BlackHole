@@ -28,7 +28,6 @@
 #include "frame/resources.h"
 #include "descriptor/manager.h"
 #include "pipeline/sampler.h"
-#include "render/passes/ssr.h"
 #include "core/context.h"
 #include "core/pipeline/manager.h"
 #include "core/assets/manager.h"
@@ -103,7 +102,9 @@ public:
     std::unique_ptr<OrbitPlotSystem, OrbitPlotDeleter> _orbitPlot;
     std::unique_ptr<PipelineManager> _pipelineManager;
 	std::unique_ptr<AssetManager> _assetManager;
-	std::unique_ptr<AsyncAssetLoader> _asyncLoader;
+#if VKR_MESH
+    std::unique_ptr<AsyncAssetLoader> _asyncLoader;
+#endif
     std::unique_ptr<RenderGraph> _renderGraph;
     std::unique_ptr<RayTracingManager> _rayManager;
     std::unique_ptr<TextureCache> _textureCache;
@@ -201,8 +202,14 @@ public:
     // Debug: persistent pass enable overrides (by pass name)
     std::unordered_map<std::string, bool> _rgPassToggles;
 
+    // The app may replace the scene color and return a semaphore to wait on.
+    std::function<VkSemaphoreSubmitInfo(RenderGraph &, RGImageHandle &, RGImageHandle)> scene_pass;
+    // SDR BGRA8 before UI, independent of monitor output mode.
+    std::function<void(RenderGraph &, RGImageHandle)> output_pass;
+
 	//initializes everything in the engine
-	void init();
+    void init(bool headless, SwapchainManager::Output output, const char *title,
+              RendererConfig config = {});
 
 	//shuts down the engine
 	void cleanup();
@@ -226,6 +233,7 @@ public:
     // Query a conservative streaming texture budget for the texture cache.
     size_t queryTextureBudgetBytes() const;
 
+#if VKR_MESH
     // Convenience helper: load a glTF from assets/models and add it as a runtime instance.
     // modelRelativePath is relative to the AssetManager model root.
     // If preloadTextures is true, textures will be immediately marked for loading to VRAM.
@@ -266,6 +274,7 @@ public:
     // Preload textures for an already-loaded scene instance so they are
     // available before the object becomes visible (visibility-driven loading).
     void preloadInstanceTextures(const std::string &instanceName);
+#endif
 
 	bool resize_requested{false};
     uint32_t _last_resize_event_ms{0};

@@ -23,6 +23,19 @@ inline bool vmaDebugEnabled()
     return kEnableVmaDebugByDefault;
 }
 
+// Startup features. Mesh rendering owns the depth buffer and deferred targets.
+struct RendererConfig
+{
+    bool mesh = true;
+    bool shadows = true;
+    bool ssr = true;
+    bool planets = true;
+    bool ocean = true;
+    bool atmosphere = true;
+    bool particles = true;
+    bool effects = true;
+};
+
 // Fixed logical render resolution for letterboxed viewport.
 // Internal rendering and camera aspect will target this size
 // even when the window/swapchain size changes.

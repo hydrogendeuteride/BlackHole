@@ -1,4 +1,5 @@
 #include "blackhole.h"
+#include "post_pipeline.h"
 #include "ray_lut.h"
 #include "blackbody_lut.h"
 
@@ -83,16 +84,7 @@ bool BlackholePass::create_pipeline(uint32_t features)
     info.fragmentShaderPath = context->getAssets()->shaderPath("blackhole/blackhole.frag.spv");
     info.setLayouts = {_layout};
     info.fragmentConstants = {features};
-    info.configure = [context](PipelineBuilder &b)
-    {
-        b.set_input_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-        b.set_polygon_mode(VK_POLYGON_MODE_FILL);
-        b.set_cull_mode(VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE);
-        b.set_multisampling_none();
-        b.disable_depthtest();
-        b.disable_blending();
-        b.set_color_attachment_format(context->getSwapchain()->drawImage().imageFormat);
-    };
+    info.configure = vkutil::fullscreen_config(context->getSwapchain()->drawImage().imageFormat);
     return context->pipelines->createGraphicsPipeline("blackhole." + std::to_string(features), info);
 }
 

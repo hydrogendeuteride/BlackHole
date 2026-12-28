@@ -130,6 +130,7 @@ namespace vk_engine::debug_ui
         }
     }
 
+#if VKR_MESH
     static const char *job_state_name(AsyncAssetLoader::JobState s)
     {
         using JS = AsyncAssetLoader::JobState;
@@ -221,5 +222,6 @@ namespace vk_engine::debug_ui
             eng->preloadInstanceTextures(gltfName);
         }
     }
+#endif
 
 } // namespace vk_engine::debug_ui

@@ -15,6 +15,9 @@ class EngineContext;
 class RenderGraph
 {
 public:
+    static constexpr VkPipelineStageFlags2 swapchain_acquire_stages =
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+
     RenderGraph();
     ~RenderGraph();
 
@@ -63,7 +66,8 @@ public:
 	RGImageHandle import_swapchain_image(uint32_t index);
     void add_present_chain(RGImageHandle sourceDraw,
                            RGImageHandle targetSwapchain,
-                           std::function<void(RenderGraph&)> appendExtra = {});
+                           std::function<void(RenderGraph&)> appendExtra = {},
+                           RGImageHandle overlay = {});
 
     // --- Debug helpers ---
     struct RGDebugPassInfo

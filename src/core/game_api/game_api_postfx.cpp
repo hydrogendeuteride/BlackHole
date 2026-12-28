@@ -246,7 +246,7 @@ void Engine::set_ssr_enabled(bool enabled)
 {
     if (_engine->_context)
     {
-        _engine->_context->enableSSR = enabled;
+        _engine->_context->enableSSR = enabled && _engine->_context->renderer.ssr;
     }
 }
 
@@ -400,6 +400,11 @@ WindowSettings Engine::get_window_settings() const
     out.logical_width = _engine->_logicalRenderExtent.width;
     out.logical_height = _engine->_logicalRenderExtent.height;
     out.render_scale = _engine->renderScale;
+    if (const auto &swap = _engine->_swapchainManager)
+    {
+        out.output = swap->display.requested;
+        out.active_output = swap->output();
+    }
 
     if (_engine->_window)
     {
@@ -425,6 +430,10 @@ void Engine::apply_window_settings(const WindowSettings& settings)
     set_logical_render_extent(settings.logical_width, settings.logical_height);
     set_render_scale(settings.render_scale);
 
+    if (auto &swap = _engine->_swapchainManager)
+    {
+        swap->display.requested = settings.output;
+    }
     _engine->setWindowMode(to_engine_window_mode(settings.mode), settings.display_index);
 
     if (settings.mode == WindowMode::Windowed)

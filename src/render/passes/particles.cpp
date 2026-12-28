@@ -109,7 +109,7 @@ void ParticlePass::preload_vfx_texture(const std::string &assetName)
     (void)get_or_load_vfx_texture(assetName);
 }
 
-void ParticlePass::preload_needed_textures()
+void ParticlePass::preload_textures()
 {
     if (!_context) return;
     for (const auto &sys : _systems)

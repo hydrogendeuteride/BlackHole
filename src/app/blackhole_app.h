@@ -1,6 +1,9 @@
 #pragma once
 
+#include "cinematic.h"
+#include "core/device/swapchain.h"
 #include "runtime/i_game_callbacks.h"
+#include "render/output/recording.h"
 #include "scene/camera.h"
 #include "scene/camera/camera_rig.h"
 #include <string>
@@ -9,9 +12,12 @@
 class BlackholeApp final : public GameRuntime::IGameCallbacks
 {
 public:
-    void run();
+    explicit BlackholeApp(bool video_hdr = false) : _video_hdr(video_hdr) {}
+    using Output = SwapchainManager::Output;
+    bool run(Output output, const std::string &capture_path, bool verify_display);
 
     void on_init(GameRuntime::Runtime &runtime) override;
+    uint32_t on_pre_input() override { return _capture ? UINT32_MAX : 0u; }
     void on_update(float dt) override;
     void on_fixed_update(float) override {}
     void on_shutdown() override;
@@ -37,6 +43,10 @@ private:
     void set_models_visible(bool visible);
     void draw_ui();
     void draw_minimap();
+    void draw_display();
+    void toggle_recording();
+    void update_output();
+    void request_output(Output output);
     void reset_orbit(const glm::dvec3 &target);
     void set_free_camera(bool enabled);
     void start_cinematic();
@@ -47,6 +57,7 @@ private:
     std::vector<SceneModel> _models;
     ModelInput _model_input;
     std::string _model_error;
+    Cinematic::Preset _preset = Cinematic::Preset::SpiralDive;
     bool _cinematic = false;
     bool _playing = false;
     float _shot_time = 0.0f;
@@ -62,4 +73,12 @@ private:
     bool _keep_minimap = false;
     glm::uvec2 _render_size{};
     bool _toggle_fullscreen = false;
+    render_output::Recording _recording{"blackhole"};
+    bool _video_hdr = false;
+    std::shared_ptr<render_output::FrameCapture> _capture;
+    render_output::DisplayCheck _display_check;
+    bool _verify_display = false;
+    bool _capture_done = false;
+    Output _preferred_hdr = Output::ScRGB;
+    Output _preferred_sdr = Output::SDR;
 };

@@ -19,9 +19,11 @@ struct FrameResources;
 // Lightweight texture streaming cache.
 // - Requests are deduplicated by a hashable TextureKey.
 // - Loads happen via ResourceManager (deferred uploads supported).
-// - Descriptors registered via watchBinding() are patched in-place
-//   when the image becomes Resident, leveraging UPDATE_AFTER_BIND.
-// - evictToBudget() rewrites watchers to provided fallbacks.
+// - Material bindings registered via watchBinding() are rewritten when the
+//   image becomes Resident; evictToBudget() rewrites them to fallbacks.
+// - Writes are queued and applied in pumpLoads() by copying the material's
+//   current set into its idle spare, writing the spare and swapping the two.
+//   Replaced images are destroyed once no in-flight frame can reference them.
 class TextureCache
 {
 public:
@@ -46,28 +48,30 @@ public:
 
     void init(EngineContext *ctx);
     void cleanup();
+    void setRenderFence(VkFence fence);
 
     // Deduplicated request; returns a stable handle.
     TextureHandle request(const TextureKey &key, VkSampler sampler);
 
-    // Register a descriptor binding to patch when the texture is ready.
-    void watchBinding(TextureHandle handle, VkDescriptorSet set, uint32_t binding,
+    // Register a material binding to patch when the texture is ready. The
+    // material must stay at the same address until unwatch().
+    void watchBinding(TextureHandle handle, MaterialInstance &mat, uint32_t binding,
                       VkSampler sampler, VkImageView fallbackView);
 
-    // Replace an existing descriptor binding watch for (set,binding) with a new handle.
+    // Replace an existing watch for (mat,binding) with a new handle.
     // This removes any prior watches for that binding (across all handles), rewrites the
-    // descriptor to fallback immediately, and then registers the new watch.
-    void watchBindingReplace(TextureHandle handle, VkDescriptorSet set, uint32_t binding,
+    // descriptor to fallback, and then registers the new watch.
+    void watchBindingReplace(TextureHandle handle, MaterialInstance &mat, uint32_t binding,
                              VkSampler sampler, VkImageView fallbackView);
 
-    // Remove all watches for a descriptor set (call before destroying the
-    // pool that owns the set). Prevents attempts to patch dead sets.
-    void unwatchSet(VkDescriptorSet set);
+    // Remove all watches for a material (call before destroying it or the
+    // pool that owns its sets). Applies any queued writes first.
+    void unwatch(MaterialInstance &mat);
 
     // Mark a texture as used this frame (for LRU).
     void markUsed(TextureHandle handle, uint32_t frameIndex);
-    // Convenience: mark all handles watched by a descriptor set.
-    void markSetUsed(VkDescriptorSet set, uint32_t frameIndex);
+    // Convenience: mark all handles watched by a material.
+    void markMaterialUsed(const MaterialInstance &mat, uint32_t frameIndex);
 
     // Pin a texture to prevent eviction (useful for UI elements, critical assets).
     // Pinned textures are never evicted by LRU or budget constraints.
@@ -117,6 +121,7 @@ public:
     size_t uploaded_bytes_last_pump() const { return _lastPumpUploadedBytes.load(std::memory_order_relaxed); }
     // Pending decode jobs waiting on worker threads.
     size_t decode_queue_depth() const;
+    bool loading() const;
     // Decoded uploads waiting to be admitted to GPU upload.
     size_t ready_queue_depth() const;
 
@@ -152,10 +157,26 @@ public:
 private:
     struct Patch
     {
-        VkDescriptorSet set{VK_NULL_HANDLE};
+        MaterialInstance *mat{nullptr};
         uint32_t binding{0};
         VkSampler sampler{VK_NULL_HANDLE};
         VkImageView fallbackView{VK_NULL_HANDLE};
+    };
+
+    struct SetWrite
+    {
+        uint32_t binding{0};
+        VkImageView view{VK_NULL_HANDLE};
+        VkSampler sampler{VK_NULL_HANDLE};
+        uint64_t seq{0};
+    };
+
+    struct RetiredImage
+    {
+        AllocatedImage image{};
+        uint64_t seq{0};         // writes up to this seq must be applied first
+        uint32_t appliedFrame{0};
+        bool applied{false};
     };
 
     struct Entry
@@ -178,9 +199,14 @@ private:
     };
 
     EngineContext *_context{nullptr};
+    VkFence _renderFence{VK_NULL_HANDLE};
     std::vector<Entry> _entries;
     std::unordered_map<uint64_t, TextureHandle> _lookup; // key.hash -> handle
-    std::unordered_map<VkDescriptorSet, std::vector<TextureHandle>> _setToHandles;
+    std::unordered_map<const MaterialInstance *, std::vector<TextureHandle>> _materialHandles;
+    std::unordered_map<MaterialInstance *, std::vector<SetWrite>> _pendingWrites;
+    std::unordered_map<const MaterialInstance *, uint32_t> _swapFrames; // frame of last swap
+    std::vector<RetiredImage> _retiredImages;
+    uint64_t _writeSeq{0};
     size_t _residentBytes{0};
     size_t _cpuSourceBytes{0};
     std::atomic<size_t> _lastPumpUploadedBytes{0};
@@ -196,8 +222,17 @@ private:
     uint32_t _maxUploadDimension{4096};                   // progressive downscale cap
 
     void startLoad(Entry &e, ResourceManager &rm);
+    void waitForReaders();
     void patchReadyEntry(const Entry &e);
     void patchToFallback(const Entry &e);
+
+    uint32_t currentFrame() const;
+    void queueWrite(MaterialInstance *mat, uint32_t binding, VkImageView view, VkSampler sampler);
+    // Returns false if the spare set is still in flight and force is false.
+    bool applyWrites(MaterialInstance &mat, const std::vector<SetWrite> &writes, bool force);
+    void flushWrites();
+    // Destroy after queued writes stop referencing the image and frames drain.
+    void retireImage(AllocatedImage &image);
 
     // --- Async decode backend ---
     struct DecodeRequest

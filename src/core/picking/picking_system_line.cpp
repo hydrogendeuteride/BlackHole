@@ -5,7 +5,9 @@
 #include "core/context.h"
 #include "core/device/images.h"
 #include "core/device/swapchain.h"
+#if VKR_PLANET
 #include "scene/planet/planet_system.h"
+#endif
 
 #include "SDL2/SDL.h"
 #include "SDL2/SDL_vulkan.h"
@@ -183,6 +185,7 @@ bool PickingSystem::pick_line_at_window_pos(const glm::vec2 &window_pos, PickInf
         return false;
     }
 
+#if VKR_PLANET
     const auto point_occluded_by_planet = [&](const glm::dvec3 &point_local) {
         PlanetSystem *planets = _context->scene->get_planet_system();
         if (!planets)
@@ -216,6 +219,7 @@ bool PickingSystem::pick_line_at_window_pos(const glm::vec2 &window_pos, PickInf
         }
         return false;
     };
+#endif
 
     bool any_hit = false;
     double best_px_dist = std::numeric_limits<double>::infinity();
@@ -243,10 +247,12 @@ bool PickingSystem::pick_line_at_window_pos(const glm::vec2 &window_pos, PickInf
             return;
         }
         const glm::dvec3 picked_point_local = a_local + (b_local - a_local) * std::clamp(c.seg_t, 0.0, 1.0);
+#if VKR_PLANET
         if (point_occluded_by_planet(picked_point_local))
         {
             return;
         }
+#endif
 
         const double meters_per_px = (2.0 * tan_half_fov * c.ray_s) / ray.viewport_height_px;
         if (!std::isfinite(meters_per_px) || !(meters_per_px > 0.0))

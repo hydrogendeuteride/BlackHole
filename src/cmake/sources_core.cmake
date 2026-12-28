@@ -3,6 +3,7 @@ list(APPEND VULKAN_ENGINE_SOURCES
   core/types.h
   core/world.h
   core/config.h
+  core/display.h
   core/context.h
   core/context.cpp
   core/engine.h
@@ -12,11 +13,9 @@ list(APPEND VULKAN_ENGINE_SOURCES
   core/engine_ui/common.h
   core/engine_ui/asset_panels.cpp
   core/engine_ui/camera_panel.cpp
-  core/engine_ui/planet_debug_panels.cpp
   core/engine_ui/postfx_panel.cpp
   core/engine_ui/render_controls.cpp
   core/engine_ui/render_inspector.cpp
-  core/engine_ui/scene_panels.cpp
   core/game_api.h
   core/render_viewport.h
   core/render_viewport.cpp
@@ -36,40 +35,12 @@ list(APPEND VULKAN_ENGINE_SOURCES
   core/ui/imgui_system.h
   core/ui/imgui_system.cpp
 
-  # core/picking
-  core/picking/line_pick_segment.h
-  core/picking/picking_system.h
-  core/picking/picking_system_internal.h
-  core/picking/picking_system.cpp
-  core/picking/picking_system_input.cpp
-  core/picking/picking_system_line.cpp
-  core/picking/picking_system_owner.cpp
-  core/picking/picking_system_selection.cpp
-
-  # core/debug_draw
-  core/debug_draw/debug_draw.h
-  core/debug_draw/debug_draw.cpp
-  core/debug_draw/engine_debug_draw.h
-  core/debug_draw/engine_debug_draw.cpp
-
-  # core/orbit_plot
-  core/orbit_plot/orbit_plot.h
-  core/orbit_plot/orbit_plot.cpp
-
   # core/game_api
   core/game_api/game_api.cpp
   core/game_api/game_api_textures.cpp
-  core/game_api/game_api_scene.cpp
-  core/game_api/game_api_planets.cpp
   core/game_api/game_api_lighting.cpp
   core/game_api/game_api_camera.cpp
   core/game_api/game_api_postfx.cpp
-  core/game_api/game_api_particles.cpp
-  core/game_api/game_api_mesh_vfx.cpp
-  core/game_api/game_api_blackbody.cpp
-  core/game_api/game_api_volumetrics.cpp
-  core/game_api/game_api_rocket_plumes.cpp
-  core/game_api/game_api_debug.cpp
 
   # core/device
   core/device/device.h
@@ -97,9 +68,6 @@ list(APPEND VULKAN_ENGINE_SOURCES
   core/assets/locator.h
   core/assets/locator.cpp
   core/assets/manager.h
-  core/assets/manager.cpp
-  core/assets/async_loader.h
-  core/assets/async_loader.cpp
   core/assets/texture_cache.h
   core/assets/texture_cache.cpp
   core/assets/ktx_loader.h
@@ -118,8 +86,4 @@ list(APPEND VULKAN_ENGINE_SOURCES
   core/util/debug.cpp
   core/util/logger.h
   core/util/logger.cpp
-
-  # core/raytracing
-  core/raytracing/raytracing.h
-  core/raytracing/raytracing.cpp
 )

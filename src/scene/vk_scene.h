@@ -9,6 +9,7 @@
 #include <chrono>
 #include <glm/vec2.hpp>
 #include <string>
+#include <string_view>
 
 #include "scene/vk_loader.h"
 #include "physics/physics_body.h"
@@ -336,7 +337,21 @@ public:
 
     const PickingDebug &getPickingDebug() const { return pickingDebug; }
 
+    // Camera and picking only need the world-space bounds of a procedural body.
+    struct PlanetBounds
+    {
+        WorldVec3 center_world;
+        double radius_m;
+        bool terrain;
+    };
+
+#if VKR_PLANET
     PlanetSystem *get_planet_system() const { return _planetSystem.get(); }
+    std::optional<PlanetBounds> planet_bounds(std::string_view name) const;
+    void clamp_above_terrain(Camera &camera, double clearance_m) const;
+#else
+    std::optional<PlanetBounds> planet_bounds(std::string_view) const { return std::nullopt; }
+#endif
 
     // Returns the LoadedGLTF scene for a named GLTF instance, or nullptr if not found.
     std::shared_ptr<LoadedGLTF> getGLTFInstanceScene(const std::string &instanceName) const;
@@ -444,7 +459,11 @@ private:
     // GPU resources that might still be in-flight.
     std::vector<std::shared_ptr<LoadedGLTF>> pendingGLTFRelease;
 
+#if VKR_PLANET
     std::unique_ptr<PlanetSystem> _planetSystem;
+    bool planet_in_cascades(const WorldVec3 &origin_world) const;
+    uint32_t updatePlanetOccluders(const WorldVec3 &origin_world);
+#endif
 
     PickingDebug pickingDebug{};
 
@@ -509,5 +528,4 @@ private:
     void updateDirectionalShadowData();
     void updateRayTracingSceneData(const WorldVec3 &origin_world);
     PunctualLightSummary updatePunctualLightData(const WorldVec3 &origin_world);
-    uint32_t updatePlanetOccluders(const WorldVec3 &origin_world);
 };

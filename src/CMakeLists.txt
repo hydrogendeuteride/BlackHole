@@ -1,33 +1,38 @@
-set(VULKAN_ENGINE_SOURCES)
-set(BLACKHOLE_APP_SOURCES)
+if(TARGET vulkan_renderer::renderer)
+    include(cmake/blackhole.cmake)
+    return()
+endif()
 
-include(cmake/sources_root.cmake)
+include(cmake/renderer_features.cmake)
+set(VULKAN_ENGINE_SOURCES)
 include(cmake/sources_core.cmake)
 include(cmake/sources_render.cmake)
 include(cmake/sources_scene.cmake)
 include(cmake/sources_compute.cmake)
 include(cmake/sources_runtime.cmake)
 include(cmake/sources_physics.cmake)
-include(cmake/sources_audio.cmake)
+if(VKR_AUDIO)
+    include(cmake/sources_audio.cmake)
+endif()
+if(VKR_MESH)
+    include(cmake/sources_mesh.cmake)
+endif()
+if(VKR_PLANET)
+    include(cmake/sources_planet.cmake)
+endif()
+if(VKR_PARTICLES OR VKR_EFFECTS)
+    include(cmake/sources_effects.cmake)
+endif()
 
 add_library(vulkan_engine STATIC ${VULKAN_ENGINE_SOURCES})
 add_library(vulkan_renderer::renderer ALIAS vulkan_engine)
-if(VULKAN_ENGINE_BUILD_APP)
-  add_executable(blackhole ${BLACKHOLE_APP_SOURCES})
-else()
-  add_executable(blackhole EXCLUDE_FROM_ALL ${BLACKHOLE_APP_SOURCES})
-endif()
+set_property(TARGET vulkan_engine PROPERTY VKR_SHADERS "${renderer_shaders}")
+set_property(TARGET vulkan_engine PROPERTY VKR_MESH "${VKR_MESH}")
+foreach(feature IN LISTS renderer_modules)
+    target_compile_definitions(vulkan_engine PUBLIC "VKR_${feature}=$<BOOL:${VKR_${feature}}>")
+endforeach()
 target_link_libraries(vulkan_engine PRIVATE vulkan_engine::cpu_options)
-target_link_libraries(blackhole PRIVATE vulkan_renderer::renderer)
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  set_target_properties(blackhole PROPERTIES
-    INSTALL_RPATH "$ORIGIN/lib"
-    INSTALL_RPATH_USE_LINK_PATH FALSE)
-  install(TARGETS blackhole RUNTIME DESTINATION bin COMPONENT blackhole)
-endif()
-
-set_target_properties(vulkan_engine blackhole PROPERTIES CXX_STANDARD 20)
+target_compile_features(vulkan_engine PUBLIC cxx_std_20)
 target_compile_definitions(vulkan_engine PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
 
 # ==============================================================================
@@ -56,11 +61,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDeb
             /fp:fast        # Fast floating-point
             /GS-            # Disable buffer security checks (perf)
         )
-        target_link_options(blackhole PRIVATE
-            /LTCG           # Link-time code generation
-            /OPT:REF        # Remove unreferenced functions
-            /OPT:ICF        # Identical COMDAT folding
-        )
+        target_link_options(vulkan_engine INTERFACE /LTCG /OPT:REF /OPT:ICF)
     elseif (USING_CLANG_CL)
         # Clang-cl (Clang with MSVC-compatible flags)
         target_compile_options(vulkan_engine PRIVATE
@@ -73,11 +74,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDeb
             -flto=thin      # ThinLTO for faster link times
             -fno-strict-aliasing
         )
-        target_link_options(blackhole PRIVATE
-            -flto=thin
-            /OPT:REF
-            /OPT:ICF
-        )
+        target_link_options(vulkan_engine INTERFACE -flto=thin /OPT:REF /OPT:ICF)
 
     elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # GCC (g++)
@@ -91,10 +88,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDeb
             -fomit-frame-pointer    # Omit frame pointers
             -fno-strict-aliasing
         )
-        target_link_options(blackhole PRIVATE
-            -flto
-            -s                      # Strip symbols
-        )
+        target_link_options(vulkan_engine INTERFACE -flto)
 
     elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         # Clang (non-Windows / Linux/macOS)
@@ -108,9 +102,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDeb
             -fomit-frame-pointer
             -fno-strict-aliasing
         )
-        target_link_options(blackhole PRIVATE
-            -flto=thin
-        )
+        target_link_options(vulkan_engine INTERFACE -flto=thin)
     endif()
 
 endif()
@@ -134,9 +126,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Debug")
             -fno-omit-frame-pointer # Keep frame pointers for debugging
             -fsanitize=address,undefined   # Optional: sanitizers
         )
-        target_link_options(blackhole PRIVATE
-            -fsanitize=address,undefined
-        )
+        target_link_options(vulkan_engine INTERFACE -fsanitize=address,undefined)
         # Marks sanitized Debug builds so runtime can avoid the known NVIDIA
         # RayQuery/AccelerationStructure vkCreateDevice failure. Release builds
         # do not define this and keep the ray-query path enabled.
@@ -151,10 +141,7 @@ if (WIN32)
         NOMINMAX
         _CRT_SECURE_NO_WARNINGS
     )
-    target_link_libraries(blackhole PRIVATE Dbghelp)
     target_compile_options(vulkan_engine PRIVATE /Zi)
-    target_compile_options(blackhole PRIVATE /Zi)
-    target_link_options(blackhole PRIVATE /DEBUG:FULL /MAP)
 endif()
 
 if (UNIX AND NOT APPLE)
@@ -196,27 +183,32 @@ target_include_directories(vulkan_engine PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/taskflow/3rd-party"
 )
 
-# Treat BVH headers as system headers to avoid third-party warning noise.
-target_include_directories(vulkan_engine SYSTEM PUBLIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/BVH/include"
-)
-
 option(ENABLE_MIKKTS "Use MikkTSpace for tangent generation" ON)
 
-target_link_libraries(vulkan_engine PUBLIC vma glm Vulkan::Vulkan fmt::fmt stb_image SDL2::SDL2 vkbootstrap imgui fastgltf::fastgltf ImGuizmo BVH2 miniaudio)
-if (TARGET miniaudio_libvorbis)
-  target_link_libraries(vulkan_engine PUBLIC miniaudio_libvorbis)
-  target_compile_definitions(vulkan_engine PUBLIC VULKAN_ENGINE_AUDIO_LIBVORBIS=1)
+target_link_libraries(vulkan_engine PUBLIC vma glm Vulkan::Vulkan fmt::fmt stb_image SDL2::SDL2 vkbootstrap imgui ImGuizmo)
+if(VKR_MESH)
+  # Treat BVH headers as system headers to avoid third-party warning noise.
+  target_include_directories(vulkan_engine SYSTEM PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/BVH/include"
+  )
+  target_link_libraries(vulkan_engine PUBLIC fastgltf::fastgltf BVH2)
 endif()
-if (TARGET miniaudio_libopus)
-  target_link_libraries(vulkan_engine PUBLIC miniaudio_libopus)
-  target_compile_definitions(vulkan_engine PUBLIC VULKAN_ENGINE_AUDIO_LIBOPUS=1)
+if(VKR_AUDIO)
+  target_link_libraries(vulkan_engine PUBLIC miniaudio)
+  if (TARGET miniaudio_libvorbis)
+    target_link_libraries(vulkan_engine PUBLIC miniaudio_libvorbis)
+    target_compile_definitions(vulkan_engine PUBLIC VULKAN_ENGINE_AUDIO_LIBVORBIS=1)
+  endif()
+  if (TARGET miniaudio_libopus)
+    target_link_libraries(vulkan_engine PUBLIC miniaudio_libopus)
+    target_compile_definitions(vulkan_engine PUBLIC VULKAN_ENGINE_AUDIO_LIBOPUS=1)
+  endif()
 endif()
 if (VULKAN_ENGINE_USE_JOLT)
   target_link_libraries(vulkan_engine PUBLIC Jolt::Jolt)
   target_compile_definitions(vulkan_engine PUBLIC VULKAN_ENGINE_USE_JOLT=1)
 endif()
-if (ENABLE_MIKKTS)
+if (VKR_MESH AND ENABLE_MIKKTS)
   target_link_libraries(vulkan_engine PUBLIC mikktspace)
   target_compile_definitions(vulkan_engine PUBLIC MIKKTS_ENABLE=1)
 endif()
@@ -237,17 +229,6 @@ target_precompile_headers(vulkan_engine PRIVATE
   <glm/vec4.hpp>
   <vulkan/vulkan.h>
 )
-
-if(WIN32)
-  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
-    add_custom_command(TARGET blackhole POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:blackhole> $<TARGET_FILE_DIR:blackhole>
-      COMMAND_EXPAND_LISTS
-    )
-  else()
-    message(WARNING "CMake < 3.21: skipping runtime DLL copy step for blackhole")
-  endif()
-endif()
 
 # KTX (libktx)
 find_package(ktx CONFIG QUIET)
@@ -292,16 +273,36 @@ if(_KTX_USE_FALLBACK)
   endif()
   target_include_directories(vulkan_engine PUBLIC "${KTX_INCLUDE_DIR}")
   target_link_libraries(vulkan_engine PUBLIC "${KTX_LIBRARY}")
-  if(WIN32)
-    # TARGET_RUNTIME_DLLS cannot infer a DLL from a raw import library.
+else()
+  target_link_libraries(vulkan_engine PUBLIC "${_KTX_CMAKE_TARGET}")
+endif()
+
+# TARGET_RUNTIME_DLLS cannot infer a DLL from a raw KTX import library.
+if(WIN32 AND _KTX_USE_FALLBACK)
     get_filename_component(ktx_lib_dir "${KTX_LIBRARY}" DIRECTORY)
     find_file(KTX_DLL ktx.dll PATHS "${ktx_lib_dir}/../bin" "${ktx_lib_dir}" NO_DEFAULT_PATH)
     if(KTX_DLL)
-      add_custom_command(TARGET blackhole POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KTX_DLL}" "$<TARGET_FILE_DIR:blackhole>"
-        VERBATIM)
+        set_property(TARGET vulkan_engine PROPERTY VKR_KTX_DLL "${KTX_DLL}")
     endif()
-  endif()
-else()
-  target_link_libraries(vulkan_engine PUBLIC "${_KTX_CMAKE_TARGET}")
+endif()
+
+function(vkr_copy_runtime target)
+    if(NOT WIN32)
+        return()
+    endif()
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:${target}> $<TARGET_FILE_DIR:${target}>
+            COMMAND_EXPAND_LISTS VERBATIM)
+    endif()
+    get_target_property(ktx_dll vulkan_renderer::renderer VKR_KTX_DLL)
+    if(ktx_dll)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ktx_dll}" $<TARGET_FILE_DIR:${target}>
+            VERBATIM)
+    endif()
+endfunction()
+
+if(VULKAN_ENGINE_BUILD_APP)
+  include(cmake/blackhole.cmake)
 endif()

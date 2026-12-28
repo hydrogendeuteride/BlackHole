@@ -6,7 +6,6 @@
 #include <scene/camera/mode_free.h>
 #include <scene/camera/mode_orbit.h>
 #include <scene/camera.h>
-#include <scene/planet/planet_system.h>
 #include <scene/vk_scene.h>
 
 #include <core/input/input_system.h>
@@ -31,51 +30,6 @@ namespace
             case CameraMode::Chase: return std::make_unique<ChaseCameraMode>(chase_settings);
             case CameraMode::Fixed: return std::make_unique<FixedCameraMode>(fixed_settings);
             default: return std::make_unique<FreeCameraMode>(free_settings);
-        }
-    }
-
-    void clamp_camera_above_terrain(SceneManager &scene, Camera &camera, double surface_clearance_m)
-    {
-        PlanetSystem *planets = scene.get_planet_system();
-        if (!planets || !planets->enabled())
-        {
-            return;
-        }
-
-        const double clearance_m = std::max(0.0, surface_clearance_m);
-
-        const PlanetSystem::PlanetBody *best_body = nullptr;
-        WorldVec3 best_dir{0.0, 0.0, 1.0};
-        double best_min_dist = 0.0;
-        double best_penetration = 0.0;
-
-        for (const PlanetSystem::PlanetBody &body : planets->bodies())
-        {
-            if (!body.visible || !body.terrain || !(body.radius_m > 0.0))
-            {
-                continue;
-            }
-
-            const WorldVec3 to_cam = camera.position_world - body.center_world;
-            const double dist2 = glm::dot(to_cam, to_cam);
-            const double dist = (dist2 > 0.0) ? std::sqrt(dist2) : 0.0;
-            const WorldVec3 dir = (dist > 1.0e-12) ? (to_cam * (1.0 / dist)) : WorldVec3(0.0, 0.0, 1.0);
-
-            const double displacement_m = planets->sample_terrain_displacement_m(body, dir);
-            const double min_dist = body.radius_m + displacement_m + clearance_m;
-            const double penetration = min_dist - dist;
-            if (penetration > best_penetration)
-            {
-                best_penetration = penetration;
-                best_body = &body;
-                best_dir = dir;
-                best_min_dist = min_dist;
-            }
-        }
-
-        if (best_body && best_penetration > 0.0)
-        {
-            camera.position_world = best_body->center_world + best_dir * best_min_dist;
         }
     }
 } // namespace
@@ -124,10 +78,10 @@ void CameraRig::update(SceneManager &scene, Camera &camera, float dt)
         _mode_impl->update(scene, camera, dt);
     }
 
+#if VKR_PLANET
     if (_terrain_surface_clamp_enabled)
-    {
-        clamp_camera_above_terrain(scene, camera, _terrain_surface_clearance_m);
-    }
+        scene.clamp_above_terrain(camera, _terrain_surface_clearance_m);
+#endif
 }
 
 bool CameraRig::resolve_target(SceneManager &scene,
@@ -147,6 +101,7 @@ bool CameraRig::resolve_target(SceneManager &scene,
         case CameraTargetType::WorldPoint:
             apply_target_offset(target.world_point, out_rotation);
             return true;
+#if VKR_MESH
         case CameraTargetType::MeshInstance:
         {
             WorldVec3 t{};
@@ -154,13 +109,10 @@ bool CameraRig::resolve_target(SceneManager &scene,
             glm::vec3 s{};
             if (!scene.getMeshInstanceTRSWorld(target.name, t, r, s))
             {
-                if (PlanetSystem *planets = scene.get_planet_system())
+                if (const auto body = scene.planet_bounds(target.name))
                 {
-                    if (PlanetSystem::PlanetBody *body = planets->find_body_by_name(target.name))
-                    {
-                        apply_target_offset(body->center_world, out_rotation);
-                        return true;
-                    }
+                    apply_target_offset(body->center_world, out_rotation);
+                    return true;
                 }
                 return false;
             }
@@ -179,6 +131,8 @@ bool CameraRig::resolve_target(SceneManager &scene,
             apply_target_offset(t, r);
             return true;
         }
+#endif
+
         default:
             return false;
     }

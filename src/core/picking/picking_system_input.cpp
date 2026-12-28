@@ -3,7 +3,6 @@
 
 #include "core/context.h"
 #include "core/device/swapchain.h"
-#include "scene/planet/planet_system.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +10,19 @@
 #include <utility>
 
 using namespace PickingInternal;
+
+double PickingSystem::terrain_pick_depth(const RenderObject &object, const glm::vec2 &window_pos, double fallback) const
+{
+    const auto body = _context->scene->planet_bounds(object.ownerName);
+    CameraRay ray{};
+    if (!body || !body->terrain || !compute_camera_ray(window_pos, ray))
+        return fallback;
+
+    const glm::dvec3 center_local = body->center_world - ray.origin_world;
+    double depth = 0.0;
+    return intersect_ray_sphere_depth(ray.origin_local, ray.dir_local, center_local, std::max(0.0, body->radius_m), depth)
+        ? depth : std::numeric_limits<double>::infinity();
+}
 
 void PickingSystem::process_input(const InputSystem &input,
                                   bool ui_want_capture_mouse,
@@ -176,7 +188,7 @@ void PickingSystem::process_input(const InputSystem &input,
                         // Terrain patch AABBs can be very conservative at low LOD, causing false
                         // hits that incorrectly occlude orbit plot line picking. When the hit is a
                         // terrain planet, derive the occlusion depth from an analytic planet sphere
-                        // (base radius + max terrain height). If the ray does not intersect the
+                        // (base radius). If the ray does not intersect the
                         // sphere, treat the mesh hit as non-occluding for line picks.
                         if (line_hit &&
                             hit_object.ownerType == RenderObject::OwnerType::MeshInstance &&
@@ -184,32 +196,7 @@ void PickingSystem::process_input(const InputSystem &input,
                             hit_object.pickBVH == nullptr &&
                             !hit_object.ownerName.empty())
                         {
-                            if (PlanetSystem *planets = scene->get_planet_system())
-                            {
-                                if (const PlanetSystem::PlanetBody *body = planets->find_body_by_name(hit_object.ownerName))
-                                {
-                                    if (body->terrain)
-                                    {
-                                        CameraRay ray{};
-                                        if (compute_camera_ray(release_pos, ray))
-                                        {
-                                            const glm::dvec3 center_local =
-                                                    glm::dvec3(body->center_world - ray.origin_world);
-                                            const double r = std::max(0.0, body->radius_m);
-
-                                            double t_sphere = 0.0;
-                                            if (intersect_ray_sphere_depth(ray.origin_local, ray.dir_local, center_local, r, t_sphere))
-                                            {
-                                                mesh_depth_m = t_sphere;
-                                            }
-                                            else
-                                            {
-                                                mesh_depth_m = std::numeric_limits<double>::infinity();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            mesh_depth_m = terrain_pick_depth(hit_object, release_pos, mesh_depth_m);
                         }
 
                         if (line_hit && std::isfinite(line_depth_m) && line_depth_m < mesh_depth_m)
@@ -434,31 +421,7 @@ void PickingSystem::update_hover(bool ui_want_capture_mouse)
                 hover_obj.pickBVH == nullptr &&
                 !hover_obj.ownerName.empty())
             {
-                if (PlanetSystem *planets = _context->scene->get_planet_system())
-                {
-                    if (const PlanetSystem::PlanetBody *body = planets->find_body_by_name(hover_obj.ownerName))
-                    {
-                        if (body->terrain)
-                        {
-                            CameraRay ray{};
-                            if (compute_camera_ray(_mouse_pos_window, ray))
-                            {
-                                const glm::dvec3 center_local = glm::dvec3(body->center_world - ray.origin_world);
-                                const double r = std::max(0.0, body->radius_m);
-
-                                double t_sphere = 0.0;
-                                if (intersect_ray_sphere_depth(ray.origin_local, ray.dir_local, center_local, r, t_sphere))
-                                {
-                                    mesh_depth_m = t_sphere;
-                                }
-                                else
-                                {
-                                    mesh_depth_m = std::numeric_limits<double>::infinity();
-                                }
-                            }
-                        }
-                    }
-                }
+                mesh_depth_m = terrain_pick_depth(hover_obj, _mouse_pos_window, mesh_depth_m);
             }
 
             if (std::isfinite(line_depth_m) && line_depth_m < mesh_depth_m)

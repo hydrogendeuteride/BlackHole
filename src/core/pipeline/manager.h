@@ -45,6 +45,8 @@ public:
 
     void init(EngineContext *ctx);
 
+    void stopWorker();
+
     void cleanup();
 
     // Register and build a graphics pipeline under a unique name
@@ -102,14 +104,14 @@ public:
     // Get pipeline handles for binding
     bool getGraphics(const std::string &name, VkPipeline &pipeline, VkPipelineLayout &layout) const;
 
-    // Convenience to interop with MaterialInstance
-    bool getMaterialPipeline(const std::string &name, MaterialPipeline &out) const;
+    // Stable across hot reloads until the pipeline is unregistered.
+    MaterialPipeline *getMaterialPipeline(const std::string &name);
 
     // Rebuild pipelines whose shaders changed on disk (enqueue async rebuild jobs)
     void hotReloadChanged();
 
     // Apply any completed async rebuilds on the main thread.
-    void pumpMainThread();
+    void pumpMainThread(DeletionQueue &retire);
 
     // Debug helpers (graphics only)
     struct GraphicsPipelineDebugInfo
@@ -124,8 +126,7 @@ public:
 private:
     struct GraphicsPipelineRecord
     {
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        VkPipelineLayout layout = VK_NULL_HANDLE;
+        MaterialPipeline handles{};
 
         GraphicsPipelineCreateInfo spec;
 
@@ -157,8 +158,6 @@ private:
     void destroyGraphics(GraphicsPipelineRecord &rec);
 
     void startWorker();
-
-    void stopWorker();
 
     void workerLoop();
 };

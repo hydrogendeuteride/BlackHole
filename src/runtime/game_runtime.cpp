@@ -118,12 +118,14 @@ namespace GameRuntime
             }
 
             const uint32_t right_mouse_mask = mouse_button_mask(MouseButton::Right);
+#if VKR_MESH
             if (_renderer->picking() && input)
             {
                 _renderer->picking()->process_input(*input,
                                                     ui_capture_mouse,
                                                     consumed_mouse_button_mask);
             }
+#endif
 
             // --- Camera input (if not captured by UI) --- //
             if (_renderer->_sceneManager && input)
@@ -151,7 +153,7 @@ namespace GameRuntime
             }
 
             // --- Handle resize --- //
-            if (_renderer->resize_requested)
+            if (_renderer->resize_requested && game->render_enabled())
             {
                 const uint32_t now_ms = SDL_GetTicks();
                 if (_renderer->_swapchainManager &&
@@ -179,6 +181,11 @@ namespace GameRuntime
 
             // --- Variable update --- //
             game->on_update(_time.delta_time());
+            if (!game->render_enabled())
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
 
             // --- Audio listener update --- //
             update_audio_listener();
@@ -191,14 +198,11 @@ namespace GameRuntime
             VK_CHECK(vkWaitForFences(_renderer->_deviceManager->device(), 1,
                 &_renderer->get_current_frame()._renderFence, true, 1000000000));
 
-            // Commit completed async asset/pipeline jobs on the main thread.
+#if VKR_MESH
+            // Commit completed async asset jobs on the main thread.
             if (_renderer->_asyncLoader && _renderer->_sceneManager)
             {
                 _renderer->_asyncLoader->pumpMainThread(*_renderer->_sceneManager);
-            }
-            if (_renderer->_pipelineManager)
-            {
-                _renderer->_pipelineManager->pumpMainThread();
             }
 
             if (_renderer->_rayManager)
@@ -206,6 +210,7 @@ namespace GameRuntime
                 _renderer->_rayManager->flushPendingDeletes();
                 _renderer->_rayManager->pumpBlasBuilds(1);
             }
+#endif
 
             // Commit any completed async IBL load now that the GPU is idle.
             if (_renderer->_iblManager && _renderer->_pendingIBLRequest.active)
@@ -234,10 +239,12 @@ namespace GameRuntime
                 }
             }
 
+#if VKR_MESH
             if (_renderer->picking())
             {
                 _renderer->picking()->begin_frame();
             }
+#endif
 
             // --- Flush per-frame resources --- ///
             // Invalidate per-frame descriptor sets before destroying resources they reference.
@@ -249,6 +256,7 @@ namespace GameRuntime
                     static_cast<uint32_t>(_renderer->_frameNumber % FRAME_OVERLAP));
             }
 
+            game->on_prepare_render();
             _renderer->prepare_scene_for_frame();
 
             // --- ImGui --- //
@@ -264,6 +272,10 @@ namespace GameRuntime
             // --- Update frame stats --- //
             _renderer->stats.frametime = _time.delta_time() * 1000.0f;
         }
+
+        // App shutdown can destroy descriptor layouts used by reload jobs.
+        if (_renderer->_pipelineManager) _renderer->_pipelineManager->stopWorker();
+        game->on_before_shutdown();
 
         // Ensure submitted command buffers are finished before game shutdown code
         // frees ImGui descriptor sets or GPU-backed resources.

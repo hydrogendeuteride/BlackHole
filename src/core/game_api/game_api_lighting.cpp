@@ -31,7 +31,7 @@ void Engine::set_shadows_enabled(bool enabled)
 {
     if (_engine->_context)
     {
-        _engine->_context->shadowSettings.enabled = enabled;
+        _engine->_context->shadowSettings.enabled = enabled && _engine->_context->renderer.shadows;
     }
 }
 

@@ -20,12 +20,26 @@ static bool env_truthy(const char *name)
 // Create Vulkan instance/device, enable debug/validation (in Debug), pick a GPU,
 // and set up VMA with buffer device address. If available, enable Ray Query and
 // Acceleration Structure extensions + features.
-void DeviceManager::init_vulkan(SDL_Window *window)
+void DeviceManager::init_vulkan(SDL_Window *window, bool compute_only, bool request_float64)
 {
     vkb::InstanceBuilder builder;
 
+    if (compute_only)
+        builder.set_headless();
+    else if (window)
+    {
+        auto system = vkb::SystemInfo::get_system_info();
+        if (system && system.value().is_extension_available(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
+            builder.enable_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+    }
+    else
+    {
+        builder.set_headless().enable_extension(VK_KHR_SURFACE_EXTENSION_NAME)
+            .enable_extension(VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME);
+    }
+
     //make the vulkan instance, with basic debug features
-    auto inst_ret = builder.set_app_name("Blackhole")
+    auto inst_ret = builder.set_app_name("Vulkan Renderer")
             .request_validation_layers(kUseValidationLayers)
             .use_default_debug_messenger()
             .require_api_version(1, 3, 0)
@@ -41,7 +55,15 @@ void DeviceManager::init_vulkan(SDL_Window *window)
     _instance = vkb_inst.instance;
     _debug_messenger = vkb_inst.debug_messenger;
 
-    if (SDL_Vulkan_CreateSurface(window, _instance, &_surface) != SDL_TRUE)
+    if (!compute_only && !window)
+    {
+        const auto create_surface = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
+            vkGetInstanceProcAddr(_instance, "vkCreateHeadlessSurfaceEXT"));
+        const VkHeadlessSurfaceCreateInfoEXT info{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+        if (!create_surface || create_surface(_instance, &info, nullptr, &_surface) != VK_SUCCESS)
+            throw std::runtime_error("[Device] Failed to create a headless Vulkan surface");
+    }
+    else if (!compute_only && SDL_Vulkan_CreateSurface(window, _instance, &_surface) != SDL_TRUE)
     {
         throw std::runtime_error(std::string("[Device] Failed to create Vulkan surface: ") + SDL_GetError());
     }
@@ -52,6 +74,7 @@ void DeviceManager::init_vulkan(SDL_Window *window)
 
     VkPhysicalDeviceVulkan12Features features12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     features12.bufferDeviceAddress = VK_TRUE;
+    features12.timelineSemaphore = VK_TRUE;
     features12.descriptorIndexing = VK_TRUE;
     // Enable update-after-bind related toggles for graphics/compute descriptors
     features12.descriptorBindingPartiallyBound = VK_TRUE;
@@ -69,6 +92,7 @@ void DeviceManager::init_vulkan(SDL_Window *window)
             .set_minimum_version(1, 3)
             .set_required_features_13(features)
             .set_required_features_12(features12)
+            .require_present(!compute_only)
             .set_surface(_surface)
             .select();
     if (!physical_device_ret)
@@ -76,11 +100,16 @@ void DeviceManager::init_vulkan(SDL_Window *window)
         throw std::runtime_error("[Device] Failed to select physical device: " + physical_device_ret.error().message());
     }
     vkb::PhysicalDevice physicalDevice = physical_device_ret.value();
+    if (window)
+        physicalDevice.enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    _shaderFloat64 = request_float64 &&
+        physicalDevice.enable_features_if_present(VkPhysicalDeviceFeatures{.shaderFloat64 = VK_TRUE});
     const vkb::PhysicalDevice basePhysicalDevice = physicalDevice;
 
     //physicalDevice.features.
     // Enable ray tracing extensions on the physical device if supported (before creating the DeviceBuilder)
     // Query ray tracing capability on the chosen physical device
+    if (!compute_only)
     {
         const bool nvidiaGpu = physicalDevice.properties.vendorID == 0x10de;
         // NVIDIA's ICD can fail vkCreateDevice when a sanitized Debug build
@@ -201,21 +230,40 @@ void DeviceManager::init_vulkan(SDL_Window *window)
     _device = vkbDevice.device;
     _chosenGPU = physicalDevice.physical_device;
 
-    // use vkbootstrap to get a Graphics queue
-    auto graphics_queue_ret = vkbDevice.get_queue(vkb::QueueType::graphics);
-    if (!graphics_queue_ret)
+    const auto graphics_family = vkbDevice.get_queue_index(vkb::QueueType::graphics);
+    const auto compute_family = vkbDevice.get_queue_index(vkb::QueueType::compute);
+    if (graphics_family)
     {
-        throw std::runtime_error("[Device] Failed to get graphics queue: " + graphics_queue_ret.error().message());
+        _graphicsQueueFamily = graphics_family.value();
+        vkGetDeviceQueue(_device, _graphicsQueueFamily, 0, &_graphicsQueue);
     }
-    _graphicsQueue = graphics_queue_ret.value();
-
-    auto graphics_queue_index_ret = vkbDevice.get_queue_index(vkb::QueueType::graphics);
-    if (!graphics_queue_index_ret)
+    else if (!compute_only)
     {
         throw std::runtime_error("[Device] Failed to get graphics queue family: " +
-                                 graphics_queue_index_ret.error().message());
+                                 graphics_family.error().message());
     }
-    _graphicsQueueFamily = graphics_queue_index_ret.value();
+
+    if (compute_only)
+    {
+        const auto &families = physicalDevice.get_queue_families();
+        if (compute_family)
+            _computeQueueFamily = compute_family.value();
+        else if (graphics_family && (families[_graphicsQueueFamily].queueFlags & VK_QUEUE_COMPUTE_BIT))
+            _computeQueueFamily = _graphicsQueueFamily;
+        else
+            throw std::runtime_error("[Device] No Vulkan compute queue");
+        vkGetDeviceQueue(_device, _computeQueueFamily, 0, &_computeQueue);
+        if (!_graphicsQueue)
+        {
+            _graphicsQueueFamily = _computeQueueFamily;
+            _graphicsQueue = _computeQueue;
+        }
+    }
+    else if (compute_family && compute_family.value() != _graphicsQueueFamily)
+    {
+        _computeQueueFamily = compute_family.value();
+        vkGetDeviceQueue(_device, _computeQueueFamily, 0, &_computeQueue);
+    }
 
     //> vma_init
     //initialize the memory allocator
@@ -258,10 +306,14 @@ void DeviceManager::cleanup()
                        (unsigned long long)s.allocationBytes);
         }
     }
-    vkDestroySurfaceKHR(_instance, _surface, nullptr);
+    if (_surface)
+        vkDestroySurfaceKHR(_instance, _surface, nullptr);
     _deletionQueue.flush();
-    vkDestroyDevice(_device, nullptr);
-    vkb::destroy_debug_utils_messenger(_instance, _debug_messenger);
-    vkDestroyInstance(_instance, nullptr);
+    if (_device)
+        vkDestroyDevice(_device, nullptr);
+    if (_debug_messenger)
+        vkb::destroy_debug_utils_messenger(_instance, _debug_messenger);
+    if (_instance)
+        vkDestroyInstance(_instance, nullptr);
     Logger::info("DeviceManager::cleanup()");
 }

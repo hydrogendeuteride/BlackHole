@@ -4,7 +4,9 @@
 #include "core/context.h"
 #include "core/frame/resources.h"
 #include "core/util/logger.h"
+#if VKR_PLANET
 #include "scene/planet/planet_system.h"
+#endif
 
 #include <glm/gtc/matrix_transform.hpp>
 #include "glm/gtx/norm.inl"
@@ -80,24 +82,28 @@ void SceneManager::update_scene()
     const WorldVec3 origin_world = get_world_origin();
     _camera_position_local = world_to_local(mainCamera.position_world, origin_world);
 
+#if VKR_MESH
     syncDynamicRootColliderBodies();
     emitDynamicGLTFInstances(origin_world, dt);
     syncColliders();
     emitDynamicMeshInstances(origin_world);
     emitDynamicDecals(origin_world);
+#endif
 
     updateViewProjectionData();
     updateDirectionalShadowData();
     updateRayTracingSceneData(origin_world);
 
     sceneData.timeParams = glm::vec4(_elapsedTime, _deltaTime, 0.0f, 0.0f);
+    uint32_t planet_occluder_count = 0;
+#if VKR_PLANET
     if (_planetSystem)
     {
         _planetSystem->update_and_emit(*this, mainDrawContext);
+        planet_occluder_count = updatePlanetOccluders(origin_world);
     }
-
+#endif
     const PunctualLightSummary punctual_summary = updatePunctualLightData(origin_world);
-    const uint32_t planet_occluder_count = updatePlanetOccluders(origin_world);
     sceneData.lightCounts = glm::uvec4(punctual_summary.point_count, punctual_summary.spot_count, planet_occluder_count, 0u);
 
     const auto end = std::chrono::system_clock::now();
@@ -179,6 +185,7 @@ void SceneManager::recenterFloatingOriginIfNeeded()
     }
 }
 
+#if VKR_MESH
 void SceneManager::emitDynamicGLTFInstances(const WorldVec3 &origin_world, float dt)
 {
     static int debug_gltf_emit_logs = 0;
@@ -336,6 +343,7 @@ void SceneManager::emitDynamicDecals(const WorldVec3 &origin_world)
         mainDrawContext.Decals.push_back(d);
     }
 }
+#endif
 
 void SceneManager::updateViewProjectionData()
 {
@@ -489,56 +497,10 @@ void SceneManager::updateRayTracingSceneData(const WorldVec3 &origin_world)
     sceneData.rtOptions = glm::uvec4(rt_enabled, ss.hybridRayCascadesMask, ss.mode, _context->reflectionMode);
 
     float planet_receiver_shadow_maps = 0.0f;
-    if (ss.enabled && ss.mode == 2u && _planetSystem && _planetSystem->enabled())
-    {
-        auto point_in_any_cascade = [&](const glm::vec3 &p_local) -> bool
-        {
-            for (int ci = 0; ci < kShadowCascadeCount; ++ci)
-            {
-                const glm::vec4 clip = sceneData.lightViewProjCascades[ci] * glm::vec4(p_local, 1.0f);
-                if (std::abs(clip.w) < 1.0e-6f)
-                {
-                    continue;
-                }
-
-                const glm::vec3 ndc = glm::vec3(clip) * (1.0f / clip.w);
-                if (std::abs(ndc.x) <= 1.0f &&
-                    std::abs(ndc.y) <= 1.0f &&
-                    ndc.z >= 0.0f &&
-                    ndc.z <= 1.0f)
-                {
-                    return true;
-                }
-            }
-            return false;
-        };
-
-        for (const PlanetSystem::PlanetBody &body : _planetSystem->bodies())
-        {
-            if (!body.visible || body.radius_m <= 0.0)
-            {
-                continue;
-            }
-
-            const WorldVec3 to_cam = mainCamera.position_world - body.center_world;
-            const double dist2 = glm::dot(to_cam, to_cam);
-            if (!(dist2 > 1.0e-16))
-            {
-                continue;
-            }
-
-            const double dist = std::sqrt(dist2);
-            const WorldVec3 dir = to_cam * (1.0 / dist);
-            const WorldVec3 surface_world = body.center_world + dir * body.radius_m;
-            const glm::vec3 surface_local = world_to_local(surface_world, origin_world);
-
-            if (point_in_any_cascade(surface_local))
-            {
-                planet_receiver_shadow_maps = 1.0f;
-                break;
-            }
-        }
-    }
+#if VKR_PLANET
+    if (ss.enabled && ss.mode == 2u && planet_in_cascades(origin_world))
+        planet_receiver_shadow_maps = 1.0f;
+#endif
 
     sceneData.rtParams = glm::vec4(ss.hybridRayNoLThreshold,
                                    ss.enabled ? 1.0f : 0.0f,
@@ -794,57 +756,4 @@ SceneManager::PunctualLightSummary SceneManager::updatePunctualLightData(const W
         0.0f);
 
     return PunctualLightSummary{point_count, spot_count};
-}
-
-uint32_t SceneManager::updatePlanetOccluders(const WorldVec3 &origin_world)
-{
-    for (glm::vec4 &occluder : sceneData.planetOccluders)
-    {
-        occluder = glm::vec4(0.0f);
-    }
-
-    if (!_planetSystem || !_planetSystem->enabled())
-    {
-        return 0u;
-    }
-
-    struct PlanetCandidate
-    {
-        const PlanetSystem::PlanetBody *body = nullptr;
-        double score = 0.0;
-    };
-
-    std::vector<PlanetCandidate> candidates;
-    candidates.reserve(_planetSystem->bodies().size());
-
-    for (const PlanetSystem::PlanetBody &body : _planetSystem->bodies())
-    {
-        if (!body.visible || !(body.radius_m > 0.0))
-        {
-            continue;
-        }
-
-        const WorldVec3 to_cam = mainCamera.position_world - body.center_world;
-        const double dist2 = glm::dot(to_cam, to_cam);
-        const double dist = (dist2 > 1.0e-16) ? std::sqrt(dist2) : 0.0;
-        const double score = (dist > 0.0) ? (body.radius_m / dist) : 1.0e30;
-        candidates.push_back(PlanetCandidate{&body, score});
-    }
-
-    std::sort(candidates.begin(), candidates.end(),
-              [](const PlanetCandidate &a, const PlanetCandidate &b)
-              {
-                  return a.score > b.score;
-              });
-
-    const uint32_t occluder_count = static_cast<uint32_t>(std::min<size_t>(4, candidates.size()));
-    for (uint32_t i = 0; i < occluder_count; ++i)
-    {
-        const PlanetSystem::PlanetBody &body = *candidates[i].body;
-        const glm::vec3 center_local = world_to_local(body.center_world, origin_world);
-        const float radius_m = static_cast<float>(std::max(0.0, body.radius_m));
-        sceneData.planetOccluders[i] = glm::vec4(center_local, radius_m);
-    }
-
-    return occluder_count;
 }

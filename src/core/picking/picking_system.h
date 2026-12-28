@@ -285,6 +285,7 @@ private:
         double viewport_height_px{0.0};
     };
 
+    double terrain_pick_depth(const RenderObject &object, const glm::vec2 &window_pos, double fallback) const;
     bool compute_camera_ray(const glm::vec2 &window_pos, CameraRay &out_ray) const;
     bool pick_line_at_window_pos(const glm::vec2 &window_pos, PickInfo &out_pick, double &out_depth_m) const;
 

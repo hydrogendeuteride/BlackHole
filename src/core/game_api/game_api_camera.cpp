@@ -6,7 +6,6 @@
 #include "scene/vk_scene.h"
 #include "scene/camera.h"
 #include "scene/camera/camera_rig.h"
-#include "scene/planet/planet_system.h"
 #include <glm/gtx/quaternion.hpp>
 #include <glm/gtx/norm.hpp>
 #include <cmath>
@@ -439,6 +438,7 @@ ChaseCameraSettings Engine::get_chase_camera_settings() const
 // Camera Target from Pick
 // ----------------------------------------------------------------------------
 
+#if VKR_MESH
 bool Engine::set_camera_target_from_last_pick()
 {
     if (!_engine || !_engine->_sceneManager)
@@ -466,23 +466,11 @@ bool Engine::set_camera_target_from_last_pick()
         WorldVec3 inst_t{};
         glm::quat inst_r{};
         glm::vec3 inst_s{};
-        if (_engine->_sceneManager->getMeshInstanceTRSWorld(pick.ownerName, inst_t, inst_r, inst_s))
+        if (_engine->_sceneManager->getMeshInstanceTRSWorld(pick.ownerName, inst_t, inst_r, inst_s) ||
+            _engine->_sceneManager->planet_bounds(pick.ownerName))
         {
             t.type = ::CameraTargetType::MeshInstance;
             t.name = pick.ownerName;
-        }
-        else if (PlanetSystem *planets = _engine->_sceneManager->get_planet_system())
-        {
-            if (PlanetSystem::PlanetBody *body = planets->find_body_by_name(pick.ownerName))
-            {
-                t.type = ::CameraTargetType::MeshInstance;
-                t.name = body->name;
-            }
-            else
-            {
-                t.type = ::CameraTargetType::WorldPoint;
-                t.world_point = pick.worldPos;
-            }
         }
         else
         {
@@ -534,6 +522,7 @@ bool Engine::set_camera_target_from_last_pick()
 // ----------------------------------------------------------------------------
 // Orbit Camera Reference Up Vector
 // ----------------------------------------------------------------------------
+#endif
 
 void Engine::align_orbit_camera_up_to_target()
 {

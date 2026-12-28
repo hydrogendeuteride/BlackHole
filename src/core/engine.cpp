@@ -42,29 +42,12 @@
 #include "core/ui/imgui_system.h"
 #include "core/picking/picking_system.h"
 #include "core/debug_draw/debug_draw.h"
-#include "core/debug_draw/engine_debug_draw.h"
 #include "core/orbit_plot/orbit_plot.h"
-#include "render/passes/geometry.h"
-#include "render/passes/blackhole.h"
-#include "render/passes/decal.h"
 #include "render/passes/imgui_pass.h"
-#include "render/passes/lighting.h"
-#include "render/passes/ocean.h"
-#include "render/passes/clouds.h"
-#include "render/passes/rocket_plume.h"
-#include "render/passes/atmosphere.h"
-#include "render/passes/sun_disk.h"
-#include "render/passes/particles.h"
-#include "render/passes/mesh_vfx.h"
-#include "render/passes/transparent.h"
+#include <imgui.h>
 #include "render/passes/fxaa.h"
 #include "render/passes/tonemap.h"
-#include "render/passes/hover_outline.h"
 #include "render/passes/auto_exposure.h"
-#include "render/passes/orbit_plot.h"
-#include "render/passes/debug_draw.h"
-#include "render/passes/shadow.h"
-#include "render/passes/punctual_shadow.h"
 #include "device/resource.h"
 #include "device/images.h"
 #include "context.h"
@@ -259,7 +242,8 @@ size_t VulkanEngine::queryTextureBudgetBytes() const
     return static_cast<size_t>(cap);
 }
 
-void VulkanEngine::init()
+void VulkanEngine::init(bool headless, SwapchainManager::Output output, const char *title,
+                        RendererConfig config)
 {
     // DPI awareness and HiDPI behavior must be configured before initializing the video subsystem.
 #if defined(_WIN32)
@@ -290,7 +274,8 @@ void VulkanEngine::init()
     SDL_SetHint(SDL_HINT_IME_SUPPORT_EXTENDED_TEXT, "1");
 
     // We initialize SDL and create a window with it.
-    SDL_Init(SDL_INIT_VIDEO);
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
+        throw std::runtime_error(std::string("[Engine] Failed to initialize SDL video: ") + SDL_GetError());
 
     // Initialize default logical render resolution for the engine.
     _logicalRenderExtent.width = kRenderWidth;
@@ -298,7 +283,8 @@ void VulkanEngine::init()
     _logicalRenderExtent = clamp_nonzero_extent(_logicalRenderExtent);
     _drawExtent = scaled_extent(_logicalRenderExtent, renderScale);
 
-    SDL_WindowFlags window_flags = static_cast<SDL_WindowFlags>(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+    SDL_WindowFlags window_flags = static_cast<SDL_WindowFlags>(
+        SDL_WINDOW_RESIZABLE | (headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_VULKAN));
     if (_hiDpiEnabled)
     {
         window_flags = static_cast<SDL_WindowFlags>(window_flags | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -307,13 +293,19 @@ void VulkanEngine::init()
     _swapchainManager = std::make_unique<SwapchainManager>();
 
     _window = SDL_CreateWindow(
-        "Blackhole",
+        title,
         SDL_WINDOWPOS_UNDEFINED,
         SDL_WINDOWPOS_UNDEFINED,
         _swapchainManager->windowExtent().width,
         _swapchainManager->windowExtent().height,
         window_flags
     );
+    if (!_window)
+    {
+        const std::string error = SDL_GetError();
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        throw std::runtime_error("[Engine] Failed to create SDL window: " + error);
+    }
 
     if (_swapchainManager)
     {
@@ -338,7 +330,7 @@ void VulkanEngine::init()
     }
 
     _deviceManager = std::make_shared<DeviceManager>();
-    _deviceManager->init_vulkan(_window);
+    _deviceManager->init_vulkan(headless ? nullptr : _window);
 
     _resourceManager = std::make_shared<ResourceManager>();
     _resourceManager->init(_deviceManager.get());
@@ -350,15 +342,32 @@ void VulkanEngine::init()
     _samplerManager->init(_deviceManager.get());
 
     // Build dependency-injection context
+    config.mesh = config.mesh && VKR_MESH;
+    config.shadows = config.shadows && config.mesh && VKR_SHADOWS;
+    config.ssr = config.ssr && config.mesh && VKR_SSR;
+    config.planets = config.planets && config.mesh && VKR_PLANET;
+    config.ocean = config.ocean && config.planets && VKR_OCEAN;
+    config.atmosphere = config.atmosphere && config.planets && VKR_ATMOSPHERE;
+    config.particles = config.particles && config.mesh && VKR_PARTICLES;
+    config.effects = config.effects && config.mesh && VKR_EFFECTS;
+
     _context = std::make_shared<EngineContext>();
+    _context->renderer = config;
+    _context->shadowSettings.enabled = config.shadows;
+    _context->enableSSR = config.ssr;
     _input = std::make_unique<InputSystem>();
     _context->input = _input.get();
 
-    _debugDraw.reset(new DebugDrawSystem());
-    _context->debug_draw = _debugDraw.get();
-
-    _orbitPlot.reset(new OrbitPlotSystem());
-    _context->orbit_plot = _orbitPlot.get();
+    if (config.mesh)
+    {
+        _debugDraw.reset(new DebugDrawSystem());
+        _context->debug_draw = _debugDraw.get();
+    }
+    if (config.planets)
+    {
+        _orbitPlot.reset(new OrbitPlotSystem());
+        _context->orbit_plot = _orbitPlot.get();
+    }
 
     _context->device = _deviceManager;
     _context->resources = _resourceManager;
@@ -455,8 +464,9 @@ void VulkanEngine::init()
         v.emissionStrength = 12.0f;
     }
 
-    _swapchainManager->init(_deviceManager.get(), _resourceManager.get());
+    _swapchainManager->init(_deviceManager.get(), _resourceManager.get(), config.mesh);
     _swapchainManager->set_render_extent(_drawExtent);
+    _swapchainManager->display.requested = output;
     _swapchainManager->init_swapchain();
 
     // Fill remaining context pointers now that managers exist
@@ -485,17 +495,23 @@ void VulkanEngine::init()
     _textureCache->setMaxBytesPerPump(128ull * 1024ull * 1024ull); // 128 MiB/frame
     _textureCache->setMaxUploadDimension(4096);
 
-    // Async asset loader for background glTF + texture jobs
-    _asyncLoader = std::make_unique<AsyncAssetLoader>();
-    _asyncLoader->init(this, _assetManager.get(), _textureCache.get(), 4);
+#if VKR_MESH
+    if (config.mesh)
+    {
+        // Async asset loader for background glTF + texture jobs
+        _asyncLoader = std::make_unique<AsyncAssetLoader>();
+        _asyncLoader->init(this, _assetManager.get(), _textureCache.get(), 4);
+    }
 
     // Optional ray tracing manager if supported and extensions enabled
-    if (_deviceManager->supportsRayQuery() && _deviceManager->supportsAccelerationStructure())
+    if ((config.shadows || config.ssr) && _deviceManager->supportsRayQuery() &&
+        _deviceManager->supportsAccelerationStructure())
     {
         _rayManager = std::make_unique<RayTracingManager>();
         _rayManager->init(_deviceManager.get(), _resourceManager.get());
         _context->ray = _rayManager.get();
     }
+#endif
 
     _sceneManager = std::make_unique<SceneManager>();
     _sceneManager->init(_context.get());
@@ -507,9 +523,14 @@ void VulkanEngine::init()
     _context->window = _window;
     _context->stats = &stats;
 
-    _picking = std::make_unique<PickingSystem>();
-    _picking->init(_context.get());
-    _context->picking = _picking.get();
+#if VKR_MESH
+    if (config.mesh)
+    {
+        _picking = std::make_unique<PickingSystem>();
+        _picking->init(_context.get());
+        _context->picking = _picking.get();
+    }
+#endif
 
     // Render graph skeleton
     _renderGraph = std::make_unique<RenderGraph>();
@@ -527,6 +548,7 @@ void VulkanEngine::init()
     _context->ibl = _iblManager.get();
 
     // Try to load default IBL assets if present (async)
+    if (config.mesh)
     {
         IBLPaths ibl{};
         ibl.specularCube = _assetManager->assetPath("ibl/docklands.ktx2");
@@ -539,7 +561,7 @@ void VulkanEngine::init()
         _globalIBLPaths = ibl;
         _activeIBLVolume = -1;
         _hasGlobalIBL = false;
-        if (_iblManager)
+        if (file_exists_nothrow(ibl.specularCube) && file_exists_nothrow(ibl.brdfLut2D))
         {
             if (_iblManager->loadAsync(ibl))
             {
@@ -558,12 +580,17 @@ void VulkanEngine::init()
 
     initFrameResources();
 
-    // Build material pipelines early so materials can be created
-    metalRoughMaterial.build_pipelines(this);
-    _context->pbrMaterialLayout = metalRoughMaterial.materialLayout;
-    _context->pbrUnusedSetLayout = metalRoughMaterial.emptySetLayout;
+#if VKR_MESH
+    if (config.mesh)
+    {
+        // Build material pipelines early so materials can be created
+        metalRoughMaterial.build_pipelines(this);
+        _context->pbrMaterialLayout = metalRoughMaterial.materialLayout;
+        _context->pbrUnusedSetLayout = metalRoughMaterial.emptySetLayout;
 
-    initDefaultData();
+        initDefaultData();
+    }
+#endif
 
     _renderPassManager = std::make_unique<RenderPassManager>();
     _renderPassManager->init(_context.get());
@@ -576,8 +603,6 @@ void VulkanEngine::init()
     _ui->addDrawCallback([this]() { vk_engine_draw_debug_ui(this); });
 
     _resourceManager->set_deferred_uploads(true);
-
-    _context->enableSSR = true;
 
     //everything went fine
     _isInitialized = true;
@@ -758,6 +783,7 @@ void VulkanEngine::setRenderScale(float scale)
     }
 }
 
+#if VKR_MESH
 void VulkanEngine::initDefaultData()
 {
     //> default_img
@@ -830,7 +856,7 @@ bool VulkanEngine::addGLTFInstance(const std::string &instanceName,
                                    const glm::mat4 &transform,
                                    bool preloadTextures)
 {
-    if (!_assetManager || !_sceneManager)
+    if (!_assetManager || !_sceneManager || !_context->renderer.mesh)
     {
         return false;
     }
@@ -872,7 +898,7 @@ bool VulkanEngine::addGLTFInstance(const std::string &instanceName,
         {
             if (material && material->data.materialSet)
             {
-                _textureCache->markSetUsed(material->data.materialSet, frame);
+                _textureCache->markMaterialUsed(material->data, frame);
                 ++count;
             }
         }
@@ -896,7 +922,7 @@ bool VulkanEngine::addPrimitiveInstance(const std::string &instanceName,
                                         const AssetManager::MeshMaterialDesc &material,
                                         std::optional<BoundsType> boundsTypeOverride)
 {
-    if (!_assetManager || !_sceneManager)
+    if (!_assetManager || !_sceneManager || !_context->renderer.mesh)
     {
         return false;
     }
@@ -1025,23 +1051,32 @@ void VulkanEngine::preloadInstanceTextures(const std::string &instanceName)
     {
         if (material && material->data.materialSet)
         {
-            _textureCache->markSetUsed(material->data.materialSet, frame);
+            _textureCache->markMaterialUsed(material->data, frame);
             ++count;
         }
     }
 
     Logger::info("[Engine] Preloaded {} material sets for instance '{}'", count, instanceName);
 }
+#endif
 
 void VulkanEngine::cleanup()
 {
+    if (!_isInitialized) return;
+
+    // Pipeline builders capture render passes and use their descriptor layouts.
+    if (_pipelineManager) _pipelineManager->stopWorker();
+
+#if VKR_MESH
     if (_asyncLoader)
     {
         _asyncLoader->shutdown();
         _asyncLoader.reset();
     }
+#endif
 
     vkDeviceWaitIdle(_deviceManager->device());
+    if (_textureCache) _textureCache->setRenderFence(VK_NULL_HANDLE);
 
     print_vma_stats(_deviceManager.get(), "begin");
 
@@ -1059,6 +1094,7 @@ void VulkanEngine::cleanup()
             _ui->cleanup();
             _ui.reset();
         }
+#if VKR_MESH
         if (_picking)
         {
             _picking->cleanup();
@@ -1076,6 +1112,8 @@ void VulkanEngine::cleanup()
             }
             _debugDraw.reset();
         }
+#endif
+
         if (_orbitPlot)
         {
             if (_context)
@@ -1102,7 +1140,9 @@ void VulkanEngine::cleanup()
             _frames[i].cleanup(_deviceManager.get());
         }
 
-        metalRoughMaterial.clear_resources(_deviceManager->device());
+#if VKR_MESH
+        if (_context->renderer.mesh) metalRoughMaterial.clear_resources(_deviceManager->device());
+#endif
 
         _mainDeletionQueue.flush();
         print_vma_stats(_deviceManager.get(), "after MainDQ flush");
@@ -1139,7 +1179,9 @@ void VulkanEngine::cleanup()
         print_vma_stats(_deviceManager.get(), "after Swapchain");
         dump_vma_json(_deviceManager.get(), "after_Swapchain");
 
+#if VKR_MESH
         if (_assetManager) _assetManager->cleanup();
+#endif
         print_vma_stats(_deviceManager.get(), "after AssetManager");
         dump_vma_json(_deviceManager.get(), "after_AssetManager");
 
@@ -1152,7 +1194,9 @@ void VulkanEngine::cleanup()
         dump_vma_json(_deviceManager.get(), "after_IBLManager");
 
         // Ensure ray tracing resources (BLAS/TLAS/instance buffers) are freed before VMA is destroyed
+#if VKR_MESH
         if (_rayManager) { _rayManager->cleanup(); }
+#endif
         print_vma_stats(_deviceManager.get(), "after RTManager");
         dump_vma_json(_deviceManager.get(), "after_RTManager");
 
@@ -1187,6 +1231,9 @@ void VulkanEngine::cleanup()
         }
 
         SDL_DestroyWindow(_window);
+        _window = nullptr;
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        _isInitialized = false;
     }
 }
 
@@ -1223,6 +1270,7 @@ void VulkanEngine::draw()
         }
     }
 
+#if VKR_MESH
     if (_debugDraw)
     {
         float debug_dt_s = _frame_delta_time_s;
@@ -1237,11 +1285,14 @@ void VulkanEngine::draw()
         _debugDraw->begin_frame(debug_dt_s);
         _frame_delta_time_s = 0.0f;
     }
+#endif
 
+#if VKR_PLANET
     if (_orbitPlot)
     {
         _orbitPlot->begin_frame();
     }
+#endif
 
     // Update IBL based on camera position and user-defined reflection volumes.
     if (_iblManager && _sceneManager)
@@ -1326,11 +1377,13 @@ void VulkanEngine::draw()
         }
     }
 
+#if VKR_MESH
     if (_picking)
     {
         const bool ui_capture_mouse = _ui && _ui->wantCaptureMouse();
         _picking->update_hover(ui_capture_mouse);
     }
+#endif
 
     // Compute desired internal render-target extent from logical extent + render scale.
     _drawExtent = scaled_extent(_logicalRenderExtent, renderScale);
@@ -1367,11 +1420,11 @@ void VulkanEngine::draw()
         VK_CHECK(e);
     }
 
-    VK_CHECK(vkResetFences(_deviceManager->device(), 1, &get_current_frame()._renderFence));
 
     //now that we are sure that the commands finished executing, we can safely reset the command buffer to begin recording again.
     VK_CHECK(vkResetCommandBuffer(get_current_frame()._mainCommandBuffer, 0));
 
+#if VKR_MESH
     // Build or update TLAS for current frame now that the previous frame is idle.
     // TLAS is used for hybrid/full RT shadows and RT-assisted SSR reflections.
     // For reflections, only build TLAS when RT is actually enabled (reflectionMode != 0).
@@ -1387,6 +1440,7 @@ void VulkanEngine::draw()
     {
         _rayManager->buildTLASFromDrawContext(_context->getMainDrawContext(), get_current_frame()._deletionQueue);
     }
+#endif
 
     //naming it cmd for shorter writing
     VkCommandBuffer cmd = get_current_frame()._mainCommandBuffer;
@@ -1397,6 +1451,8 @@ void VulkanEngine::draw()
 
     //---------------------------
     VK_CHECK(vkBeginCommandBuffer(cmd, &cmdBeginInfo));
+
+    VkSemaphoreSubmitInfo scene_wait{};
 
     // publish per-frame pointers and draw extent to context for passes
     _context->currentFrame = &get_current_frame();
@@ -1409,6 +1465,7 @@ void VulkanEngine::draw()
     // Optional: check for shader changes and hot-reload pipelines
     if (_pipelineManager)
     {
+        _pipelineManager->pumpMainThread(get_current_frame()._deletionQueue);
         _pipelineManager->hotReloadChanged();
     }
 
@@ -1418,63 +1475,9 @@ void VulkanEngine::draw()
         _renderGraph->clear();
 
         RGImageHandle hDraw = _renderGraph->import_draw_image();
-        RGImageHandle hDepth = _renderGraph->import_depth_image();
-        RGImageHandle hGBufferPosition = _renderGraph->import_gbuffer_position();
-        RGImageHandle hGBufferNormal = _renderGraph->import_gbuffer_normal();
-        RGImageHandle hGBufferAlbedo = _renderGraph->import_gbuffer_albedo();
-        RGImageHandle hGBufferExtra = _renderGraph->import_gbuffer_extra();
         RGImageHandle hSwapchain = _renderGraph->import_swapchain_image(swapchainImageIndex);
-
-        // Create transient depth targets for cascaded shadow maps (even if RT-only / disabled, to keep descriptors stable)
-        const uint32_t shadowRes = _context ? _context->getShadowMapResolution() : kShadowMapResolution;
-        const VkExtent2D shadowExtent{shadowRes, shadowRes};
-        std::array<RGImageHandle, kShadowCascadeCount> hShadowCascades{};
-        for (int i = 0; i < kShadowCascadeCount; ++i)
-        {
-            std::string name = std::string("shadow.cascade.") + std::to_string(i);
-            hShadowCascades[i] = _renderGraph->create_depth_image(name.c_str(), shadowExtent, VK_FORMAT_D32_SFLOAT);
-        }
-
-        std::vector<RGImageHandle> hSpotShadowMaps;
-        std::vector<RGImageHandle> hPointShadowFaces;
-        VkExtent2D spotShadowExtent{0, 0};
-        VkExtent2D pointShadowExtent{0, 0};
-        if (_context && _context->shadowSettings.enabled)
-        {
-            const uint32_t punctualMode = _context->shadowSettings.punctualMode;
-            const bool punctualUseMaps = (punctualMode == 1u) || (punctualMode == 3u);
-            const GPUSceneData &sd = _sceneManager->getSceneData();
-            const uint32_t requestedSpotShadowMaps = std::min<uint32_t>(sd.punctualShadowConfig.y, kMaxShadowedSpotLights);
-            const uint32_t requestedPointShadowLights = std::min<uint32_t>(sd.punctualShadowConfig.z, kMaxShadowedPointLights);
-            if (punctualUseMaps)
-            {
-                const uint32_t spotRes = std::clamp(_context->shadowSettings.spotShadowMapResolution, 128u, 8192u);
-                const uint32_t pointRes = std::clamp(_context->shadowSettings.pointShadowMapResolution, 128u, 8192u);
-                spotShadowExtent = VkExtent2D{spotRes, spotRes};
-                pointShadowExtent = VkExtent2D{pointRes, pointRes};
-
-                hSpotShadowMaps.reserve(requestedSpotShadowMaps);
-                for (uint32_t i = 0; i < requestedSpotShadowMaps; ++i)
-                {
-                    std::string name = std::string("shadow.spot.") + std::to_string(i);
-                    hSpotShadowMaps.push_back(_renderGraph->create_depth_image(name.c_str(), spotShadowExtent, VK_FORMAT_D32_SFLOAT));
-                }
-
-                const uint32_t pointFaceCount = requestedPointShadowLights * kPointShadowFaceCount;
-                hPointShadowFaces.reserve(pointFaceCount);
-                for (uint32_t i = 0; i < requestedPointShadowLights; ++i)
-                {
-                    for (uint32_t face = 0; face < kPointShadowFaceCount; ++face)
-                    {
-                        std::string name = std::string("shadow.point.")
-                                           + std::to_string(i)
-                                           + "."
-                                           + std::to_string(face);
-                        hPointShadowFaces.push_back(_renderGraph->create_depth_image(name.c_str(), pointShadowExtent, VK_FORMAT_D32_SFLOAT));
-                    }
-                }
-            }
-        }
+        RGImageHandle hDepth{};
+        if (_context->renderer.mesh) hDepth = _renderGraph->import_depth_image();
 
         // Prior to building passes, pump texture loads for this frame.
         if (_textureCache)
@@ -1485,22 +1488,7 @@ void VulkanEngine::draw()
             _textureCache->pumpLoads(*_resourceManager, get_current_frame());
         }
 
-        if (_renderPassManager)
-        {
-            if (auto *atmosphere = _renderPassManager->getPass<AtmospherePass>())
-                atmosphere->preload_cloud_textures();
-        }
-
-        // Allow passes to enqueue texture/image uploads before the upload pass snapshot.
-        // Particles use this to preload flipbooks/noise referenced by systems.
-        if (_renderPassManager)
-        {
-            if (auto *particles = _renderPassManager->getPass<ParticlePass>())
-            {
-                particles->preload_needed_textures();
-            }
-        }
-
+        if (_renderPassManager) _renderPassManager->preload_textures();
         _resourceManager->register_upload_pass(*_renderGraph, get_current_frame());
 
         ImGuiPass *imguiPass = nullptr;
@@ -1512,147 +1500,14 @@ void VulkanEngine::draw()
             {
                 background->register_graph(_renderGraph.get(), hDraw, hDepth);
             }
-            if (auto *sunDisk = _renderPassManager->getPass<SunDiskPass>())
-            {
-                sunDisk->register_graph(_renderGraph.get(), hDraw);
-            }
-            bool needShadowMaps = _context->shadowSettings.enabled && (_context->shadowSettings.mode != 2u);
-            if (_context->shadowSettings.enabled && _context->shadowSettings.mode == 2u)
-            {
-                // RT-only shadows normally skip raster shadow map rendering.
-                // When a planet surface is close enough to fall inside CSM cascades, we render
-                // shadow maps so nearby objects can cast onto the planet without planet TLAS BVHs.
-                needShadowMaps = _sceneManager && (_sceneManager->getSceneData().rtParams.z > 0.5f);
-            }
-            if (needShadowMaps)
-            {
-                if (auto *shadow = _renderPassManager->getPass<ShadowPass>())
-                {
-                    const uint32_t cascadeCount = static_cast<uint32_t>(hShadowCascades.size());
-                    shadow->register_graph(_renderGraph.get(),
-                                           std::span<RGImageHandle>(hShadowCascades.data(), cascadeCount),
-                                           shadowExtent);
-                }
-            }
-            if (!hSpotShadowMaps.empty() || !hPointShadowFaces.empty())
-            {
-                if (auto *punctualShadow = _renderPassManager->getPass<PunctualShadowPass>())
-                {
-                    punctualShadow->register_graph(
-                        _renderGraph.get(),
-                        std::span<RGImageHandle>(hSpotShadowMaps.data(), hSpotShadowMaps.size()),
-                        std::span<RGImageHandle>(hPointShadowFaces.data(), hPointShadowFaces.size()),
-                        spotShadowExtent,
-                        pointShadowExtent);
-                }
-            }
-            if (auto *geometry = _renderPassManager->getPass<GeometryPass>())
-            {
-                RGImageHandle hID = _renderGraph->import_id_buffer();
-                geometry->register_graph(_renderGraph.get(), hGBufferPosition, hGBufferNormal, hGBufferAlbedo, hGBufferExtra, hID, hDepth);
+            RGImageHandle hdrTarget = hDraw;
+#if VKR_MESH
+            if (_context->renderer.mesh)
+                hdrTarget = _renderPassManager->register_mesh(*_renderGraph, hDraw, hDepth);
+#endif
 
-                if (_picking && _swapchainManager)
-                {
-                    _picking->register_id_buffer_readback(*_renderGraph,
-                                                          hID,
-                                                          _drawExtent,
-                                                          _swapchainManager->swapchainExtent());
-                }
-            }
-            if (auto *decal = _renderPassManager->getPass<DecalPass>())
-            {
-                decal->register_graph(_renderGraph.get(), hGBufferPosition, hGBufferNormal, hGBufferAlbedo);
-            }
-            CloudShadowMap cloudShadow{};
-            if (auto *atmosphere = _renderPassManager->getPass<AtmospherePass>())
-                cloudShadow = atmosphere->register_cloud_shadow(_renderGraph.get());
-            if (auto *lighting = _renderPassManager->getPass<LightingPass>())
-            {
-                lighting->register_graph(_renderGraph.get(), hDraw, hGBufferPosition, hGBufferNormal, hGBufferAlbedo, hGBufferExtra,
-                                         std::span<RGImageHandle>(hShadowCascades.data(), hShadowCascades.size()),
-                                         std::span<RGImageHandle>(hSpotShadowMaps.data(), hSpotShadowMaps.size()),
-                                         std::span<RGImageHandle>(hPointShadowFaces.data(), hPointShadowFaces.size()), cloudShadow);
-            }
-
-            // Optional Screen Space Reflections pass: consumes HDR draw + G-Buffer and
-            // produces an SSR-augmented HDR image. Controlled by EngineContext::enableSSR.
-            RGImageHandle hSSR{};
-            SSRPass *ssr = _renderPassManager->getPass<SSRPass>();
-            const bool ssrEnabled = (_context && _context->enableSSR && ssr != nullptr);
-            if (ssrEnabled)
-            {
-                RGImageDesc ssrDesc{};
-                ssrDesc.name = "hdr.ssr";
-                ssrDesc.format = _swapchainManager->drawImage().imageFormat;
-                ssrDesc.extent = _drawExtent;
-                ssrDesc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-                                | VK_IMAGE_USAGE_SAMPLED_BIT
-                                | VK_IMAGE_USAGE_STORAGE_BIT;
-                hSSR = _renderGraph->create_image(ssrDesc);
-
-                ssr->register_graph(_renderGraph.get(),
-                                    hDraw,
-                                    hGBufferPosition,
-                                    hGBufferNormal,
-                                    hGBufferAlbedo,
-                                    hSSR);
-            }
-
-            // Downstream passes draw on top of either the SSR output or the raw HDR draw.
-            RGImageHandle hdrTarget = (ssrEnabled && hSSR.valid()) ? hSSR : hDraw;
-
-            if (auto *ocean = _renderPassManager->getPass<OceanPass>())
-            {
-                // Ocean updates G-buffer position for visible water so downstream volume bounds read the current surface.
-                ocean->register_graph(_renderGraph.get(), hdrTarget, hDepth, hGBufferPosition, {}, cloudShadow);
-            }
-
-            // Optional voxel volumetrics pass: reads hdrTarget + gbufferPosition and outputs a new HDR target.
-            if (_context && _context->enableVolumetrics)
-            {
-                if (auto *clouds = _renderPassManager->getPass<CloudPass>())
-                {
-                    hdrTarget = clouds->register_graph(_renderGraph.get(), hdrTarget, hGBufferPosition);
-                }
-            }
-
-            // Optional analytic rocket plume pass: reads hdrTarget + gbufferPosition and outputs a new HDR target.
-            if (_context && _context->enableRocketPlumes)
-            {
-                if (auto *plumes = _renderPassManager->getPass<RocketPlumePass>())
-                {
-                    hdrTarget = plumes->register_graph(_renderGraph.get(), hdrTarget, hGBufferPosition);
-                }
-            }
-
-            // Optional atmosphere scattering pass: reads hdrTarget + gbufferPosition and outputs a new HDR target.
-            if (_context && (_context->enableAtmosphere || _context->enablePlanetClouds))
-            {
-                if (auto *atmosphere = _renderPassManager->getPass<AtmospherePass>())
-                {
-                    hdrTarget = atmosphere->register_graph(_renderGraph.get(), hdrTarget, hGBufferPosition);
-                }
-            }
-
-            if (auto *particles = _renderPassManager->getPass<ParticlePass>())
-            {
-                particles->register_graph(_renderGraph.get(), hdrTarget, hDepth, hGBufferPosition);
-            }
-
-            if (auto *meshVfx = _renderPassManager->getPass<MeshVfxPass>())
-            {
-                meshVfx->register_graph(_renderGraph.get(), hdrTarget, hDepth);
-            }
-
-            if (auto *transparent = _renderPassManager->getPass<TransparentPass>())
-            {
-                transparent->register_graph(_renderGraph.get(), hdrTarget, hDepth);
-            }
-
-            if (auto *blackhole = _renderPassManager->getPass<BlackholePass>())
-            {
-                hdrTarget = blackhole->register_graph(_renderGraph.get(), hdrTarget, hDepth);
-            }
+            if (scene_pass)
+                scene_wait = scene_pass(*_renderGraph, hdrTarget, hDepth);
 
             if (auto *autoExposure = _renderPassManager->getPass<AutoExposurePass>())
             {
@@ -1660,66 +1515,55 @@ void VulkanEngine::draw()
             }
             imguiPass = _renderPassManager->getImGuiPass();
 
-            // Emit per-frame debug primitives (lights/particles/volumes/picking BVH) into the debug draw system.
-            if (_context && _context->debug_draw && _context->debug_draw->settings().enabled && _sceneManager)
-            {
-                DebugDrawSystem *dd = _context->debug_draw;
-                SceneManager *scene = _sceneManager.get();
-                const WorldVec3 origin_world = scene ? scene->get_world_origin() : WorldVec3{0.0, 0.0, 0.0};
-
-                debug_draw_engine_layers(dd,
-                                         origin_world,
-                                         _context.get(),
-                                         scene,
-                                         _picking.get(),
-                                         _renderPassManager.get());
-            }
-
-            // Optional Tonemap pass: sample HDR draw -> LDR intermediate
+            // Preview, SDR screenshots and video share the linear bloom pyramid.
             if (auto *tonemap = _renderPassManager->getPass<TonemapPass>())
             {
-                finalColor = tonemap->register_graph(_renderGraph.get(), hdrTarget);
-
-                if (auto *hoverOutline = _renderPassManager->getPass<HoverOutlinePass>())
+                using Target = TonemapPass::Target;
+                const auto bloom = tonemap->register_bloom(_renderGraph.get(), hdrTarget);
+                if (tonemap->videoOutput)
                 {
-                    finalColor = hoverOutline->register_graph(_renderGraph.get(), finalColor, hDepth);
+                    auto video = tonemap->register_graph(_renderGraph.get(), hdrTarget, bloom,
+                        tonemap->videoHDR ? Target::VideoHDR : Target::VideoSDR);
+                    tonemap->videoOutput(*_renderGraph, video);
                 }
-
-                if (auto *orbitPlot = _renderPassManager->getPass<OrbitPlotPass>())
+                if (output_pass)
                 {
-                    orbitPlot->register_graph(_renderGraph.get(), finalColor, hDepth, true /*LDR*/);
+                    auto sdr = tonemap->register_graph(_renderGraph.get(), hdrTarget, bloom, Target::Capture);
+                    output_pass(*_renderGraph, sdr);
                 }
-
-                // Debug lines after tonemap and before FXAA so line edges can be anti-aliased.
-                if (auto *debugDraw = _renderPassManager->getPass<DebugDrawPass>())
-                {
-                    debugDraw->register_graph(_renderGraph.get(), finalColor, hDepth, true /*LDR*/);
-                }
-
-                // Optional FXAA pass: runs on LDR tonemapped output (including debug lines).
-                if (auto *fxaa = _renderPassManager->getPass<FxaaPass>())
-                {
-                    finalColor = fxaa->register_graph(_renderGraph.get(), finalColor);
-                }
+                finalColor = tonemap->register_graph(_renderGraph.get(), hdrTarget, bloom, Target::Preview);
             }
             else
             {
-                // If tonemapping is disabled, present whichever HDR buffer we ended up with.
                 finalColor = hdrTarget;
-
-                if (auto *orbitPlot = _renderPassManager->getPass<OrbitPlotPass>())
-                {
-                    orbitPlot->register_graph(_renderGraph.get(), finalColor, hDepth, false /*HDR*/);
-                }
-
-                // Debug lines onto HDR target when tonemapping is disabled.
-                if (auto *debugDraw = _renderPassManager->getPass<DebugDrawPass>())
-                {
-                    debugDraw->register_graph(_renderGraph.get(), finalColor, hDepth, false /*HDR*/);
-                }
             }
+
+#if VKR_MESH
+            if (_context->renderer.mesh)
+                finalColor = _renderPassManager->register_overlays(*_renderGraph, finalColor, hDepth);
+#endif
+            if (auto *fxaa = _renderPassManager->getPass<FxaaPass>())
+                finalColor = fxaa->register_graph(_renderGraph.get(), finalColor);
         }
 
+        RGImageHandle overlay{};
+        if (_swapchainManager->output() != SwapchainManager::Output::SDR ||
+            _swapchainManager->swapchainImageFormat() != SwapchainManager::sdr_format)
+        {
+            // ImGui blends gamma-encoded colors. Composite its transparent layer
+            // in display light before PQ encoding, never directly into PQ pixels.
+            if (imguiPass && ImGui::GetDrawData() && ImGui::GetDrawData()->TotalVtxCount)
+            {
+                RGImageDesc desc{};
+                desc.name = "display.ui";
+                desc.format = SwapchainManager::sdr_format;
+                desc.extent = _swapchainManager->swapchainExtent();
+                desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+                overlay = _renderGraph->create_image(desc);
+                imguiPass->register_graph(_renderGraph.get(), overlay, true);
+            }
+            imguiPass = nullptr;
+        }
         auto appendPresentExtras = [imguiPass, hSwapchain](RenderGraph &graph)
         {
             if (imguiPass)
@@ -1728,7 +1572,7 @@ void VulkanEngine::draw()
             }
         };
 
-        _renderGraph->add_present_chain(finalColor, hSwapchain, appendPresentExtras);
+        _renderGraph->add_present_chain(finalColor, hSwapchain, appendPresentExtras, overlay);
 
         // Apply persistent pass enable overrides
         for (size_t i = 0; i < _renderGraph->pass_count(); ++i)
@@ -1751,15 +1595,23 @@ void VulkanEngine::draw()
 
     VkCommandBufferSubmitInfo cmdinfo = vkinit::command_buffer_submit_info(cmd);
 
-    VkSemaphoreSubmitInfo waitInfo = vkinit::semaphore_submit_info(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR,
-                                                                   get_current_frame()._swapchainSemaphore);
+    const std::array waits{
+        vkinit::semaphore_submit_info(RenderGraph::swapchain_acquire_stages,
+                                      get_current_frame()._swapchainSemaphore),
+        scene_wait,
+    };
     const VkSemaphore presentSemaphore = _swapchainManager->present_semaphore(swapchainImageIndex);
     VkSemaphoreSubmitInfo signalInfo = vkinit::semaphore_submit_info(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                                                      presentSemaphore);
 
-    VkSubmitInfo2 submit = vkinit::submit_info(&cmdinfo, &signalInfo, &waitInfo);
+    VkSubmitInfo2 submit = vkinit::submit_info(&cmdinfo, &signalInfo, nullptr);
+    submit.waitSemaphoreInfoCount = scene_wait.semaphore ? 2u : 1u;
+    submit.pWaitSemaphoreInfos = waits.data();
     //------------
-    VK_CHECK(vkQueueSubmit2(_deviceManager->graphicsQueue(), 1, &submit, get_current_frame()._renderFence));
+    const VkFence renderFence = get_current_frame()._renderFence;
+    VK_CHECK(vkResetFences(_deviceManager->device(), 1, &renderFence));
+    VK_CHECK(vkQueueSubmit2(_deviceManager->graphicsQueue(), 1, &submit, renderFence));
+    if (_textureCache) _textureCache->setRenderFence(renderFence);
 
     VkPresentInfoKHR presentInfo = vkinit::present_info();
 
@@ -1806,6 +1658,7 @@ void VulkanEngine::initFrameResources()
     }
 }
 
+#if VKR_MESH
 void VulkanEngine::initPipelines()
 {
     metalRoughMaterial.build_pipelines(this);
@@ -1905,3 +1758,4 @@ void MeshNode::Draw(const glm::mat4 &topMatrix, DrawContext &ctx)
     // recurse down
     Node::Draw(topMatrix, ctx);
 }
+#endif

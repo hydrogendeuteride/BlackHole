@@ -14,7 +14,7 @@ namespace GameAPI
 void Engine::set_rocket_plumes_enabled(bool enabled)
 {
     if (!_engine || !_engine->_context) return;
-    _engine->_context->enableRocketPlumes = enabled;
+    _engine->_context->enableRocketPlumes = enabled && _engine->_context->renderer.effects;
 }
 
 bool Engine::get_rocket_plumes_enabled() const

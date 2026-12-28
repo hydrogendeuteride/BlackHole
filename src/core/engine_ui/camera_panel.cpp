@@ -76,20 +76,24 @@ namespace vk_engine::debug_ui
         ImGui::Text("Origin (world): (%.3f, %.3f, %.3f)", origin.x, origin.y, origin.z);
         ImGui::Text("Camera (local): (%.3f, %.3f, %.3f)", camLocal.x, camLocal.y, camLocal.z);
 
-        bool terrain_clamp_enabled = rig.terrain_surface_clamp_enabled();
-        if (ImGui::Checkbox("Clamp camera above terrain", &terrain_clamp_enabled))
+        if (eng->_context->renderer.planets)
         {
-            rig.set_terrain_surface_clamp_enabled(terrain_clamp_enabled);
+            bool terrain_clamp_enabled = rig.terrain_surface_clamp_enabled();
+            if (ImGui::Checkbox("Clamp camera above terrain", &terrain_clamp_enabled))
+            {
+                rig.set_terrain_surface_clamp_enabled(terrain_clamp_enabled);
+            }
+
+            ImGui::BeginDisabled(!terrain_clamp_enabled);
+            double terrain_clearance_m = rig.terrain_surface_clearance_m();
+            if (ImGui::InputDouble("Terrain surface clearance (m)", &terrain_clearance_m, 0.05, 0.5, "%.3f"))
+            {
+                rig.set_terrain_surface_clearance_m(terrain_clearance_m);
+            }
+            ImGui::EndDisabled();
         }
 
-        ImGui::BeginDisabled(!terrain_clamp_enabled);
-        double terrain_clearance_m = rig.terrain_surface_clearance_m();
-        if (ImGui::InputDouble("Terrain surface clearance (m)", &terrain_clearance_m, 0.05, 0.5, "%.3f"))
-        {
-            rig.set_terrain_surface_clearance_m(terrain_clearance_m);
-        }
-        ImGui::EndDisabled();
-
+#if VKR_MESH
         auto target_from_last_pick = [&](CameraTarget &target) -> bool {
             PickingSystem *picking = eng->picking();
             if (!picking) return false;
@@ -104,24 +108,11 @@ namespace vk_engine::debug_ui
                 WorldVec3 t{};
                 glm::quat r{};
                 glm::vec3 s{};
-                if (sceneMgr->getMeshInstanceTRSWorld(pick.ownerName, t, r, s))
+                if (sceneMgr->getMeshInstanceTRSWorld(pick.ownerName, t, r, s) ||
+                    sceneMgr->planet_bounds(pick.ownerName))
                 {
                     target.type = CameraTargetType::MeshInstance;
                     target.name = pick.ownerName;
-                }
-                else if (PlanetSystem *planets = sceneMgr->get_planet_system())
-                {
-                    if (PlanetSystem::PlanetBody *body = planets->find_body_by_name(pick.ownerName))
-                    {
-                        target.type = CameraTargetType::MeshInstance;
-                        target.name = body->name;
-                    }
-                    else
-                    {
-                        target.type = CameraTargetType::WorldPoint;
-                        target.world_point = pick.worldPos;
-                        target.name.clear();
-                    }
                 }
                 else
                 {
@@ -143,12 +134,13 @@ namespace vk_engine::debug_ui
             }
             return true;
         };
+#endif
 
         auto draw_target = [&](const char *id, CameraTarget &target, char *name_buf, size_t name_buf_size) {
             ImGui::PushID(id);
             static const char *k_target_types[] = {"None", "WorldPoint", "MeshInstance", "GLTFInstance"};
             int type = static_cast<int>(target.type);
-            if (ImGui::Combo("Target type", &type, k_target_types, IM_ARRAYSIZE(k_target_types)))
+            if (ImGui::Combo("Target type", &type, k_target_types, eng->picking() ? IM_ARRAYSIZE(k_target_types) : 2))
             {
                 target.type = static_cast<CameraTargetType>(type);
                 if (target.type != CameraTargetType::MeshInstance && target.type != CameraTargetType::GLTFInstance)
@@ -193,6 +185,9 @@ namespace vk_engine::debug_ui
             {
                 ImGui::Text("Target world: (%.3f, %.3f, %.3f)", tpos.x, tpos.y, tpos.z);
             }
+#if VKR_MESH
+            if (eng->picking() && ImGui::Button("Target last pick")) target_from_last_pick(target);
+#endif
             ImGui::PopID();
         };
 
@@ -213,10 +208,6 @@ namespace vk_engine::debug_ui
             auto &s = rig.orbit_settings();
             static char orbitName[128] = "";
             draw_target("orbit_target", s.target, orbitName, IM_ARRAYSIZE(orbitName));
-            if (ImGui::Button("Orbit target = Last Pick"))
-            {
-                target_from_last_pick(s.target);
-            }
             ImGui::InputDouble("Distance", &s.distance, 0.1, 1.0, "%.3f");
             s.distance = std::clamp(s.distance,
                                     OrbitCameraSettings::kMinDistance,
@@ -257,10 +248,6 @@ namespace vk_engine::debug_ui
             auto &s = rig.follow_settings();
             static char followName[128] = "";
             draw_target("follow_target", s.target, followName, IM_ARRAYSIZE(followName));
-            if (ImGui::Button("Follow target = Last Pick"))
-            {
-                target_from_last_pick(s.target);
-            }
             ImGui::InputFloat3("Position offset (local)", &s.position_offset_local.x);
 
             glm::vec3 rotDeg = glm::degrees(glm::eulerAngles(s.rotation_offset));
@@ -282,10 +269,6 @@ namespace vk_engine::debug_ui
             auto &s = rig.chase_settings();
             static char chaseName[128] = "";
             draw_target("chase_target", s.target, chaseName, IM_ARRAYSIZE(chaseName));
-            if (ImGui::Button("Chase target = Last Pick"))
-            {
-                target_from_last_pick(s.target);
-            }
             ImGui::InputFloat3("Position offset (local)##chase", &s.position_offset_local.x);
 
             glm::vec3 rotDeg = glm::degrees(glm::eulerAngles(s.rotation_offset));

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+from compile_shaders import collect_sources
 from tools.package_scene import copy_scene
 
 ROOT = Path(__file__).resolve().parent
@@ -37,8 +38,13 @@ def main():
     for name in ('bin/blackhole.exe', 'bin/SDL2.dll', 'bin/ktx.dll', *runtime):
         if not (ROOT / name).exists():
             parser.error(f'missing: {name}')
-    if not list((ROOT / 'bin/shaders').rglob('*.spv')):
-        parser.error('missing compiled shaders')
+    sources = collect_sources(ROOT / 'shaders', ROOT / 'bin/shaders')
+    shaders = [Path('bin') / (str(src.relative_to(ROOT)) + '.spv') for src in sources]
+    if Path('bin/shaders/blackhole/blackhole.frag.spv') not in shaders:
+        parser.error('shader list belongs to a different build; rebuild blackhole')
+    for path in shaders:
+        if not (ROOT / path).is_file():
+            parser.error(f'missing: {path}')
 
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:
@@ -51,11 +57,9 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
         copy_scene(ROOT, package)
-        for shader in (ROOT / 'shaders').rglob('*'):
-            if shader.suffix in ('.vert', '.frag', '.comp'):
-                path = Path('bin') / (str(shader.relative_to(ROOT)) + '.spv')
-                (package / path).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT / path, package / path)
+        for path in shaders:
+            (package / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, package / path)
         (package / 'run.cmd').write_text(
             '@echo off\nsetlocal\ncd /d "%~dp0"\n'
             'set "VKG_ASSET_ROOT=%~dp0"\n'

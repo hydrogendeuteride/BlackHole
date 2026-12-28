@@ -4,7 +4,6 @@
 #include "core/device/images.h"
 #include "core/context.h"
 #include "mesh_bvh.h"
-#include "scene/planet/planet_system.h"
 
 #include "glm/gtx/transform.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -520,14 +519,8 @@ bool SceneManager::pick(const glm::vec2 &mousePosPixels,
     // Reset debug info for this pick.
     pickingDebug = {};
 
-    PlanetSystem *planets = get_planet_system();
     auto intersect_terrain_planet_sphere = [&](const RenderObject &obj, glm::vec3 &outHitPos) -> bool
     {
-        if (!planets)
-        {
-            return false;
-        }
-
         // Terrain patches are emitted as MeshInstance-owned RenderObjects but don't have a MeshAsset.
         // CPU picking against their AABBs can return points that are noticeably above/below the base
         // sphere (hundreds of meters at Earth scale). When terrain displacement is disabled, use an
@@ -540,7 +533,7 @@ bool SceneManager::pick(const glm::vec2 &mousePosPixels,
             return false;
         }
 
-        PlanetSystem::PlanetBody *body = planets->find_body_by_name(obj.ownerName);
+        const auto body = planet_bounds(obj.ownerName);
         if (!body || !body->terrain)
         {
             return false;

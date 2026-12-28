@@ -17,6 +17,32 @@ void RGResourceRegistry::reset()
     _bufferUseCounts.clear();
 }
 
+void RGResourceRegistry::trim_cache()
+{
+    // Only this slot's fence has completed. Keep intermittently used passes
+    // warm for a few frames, including repeated names in a bloom pyramid.
+    if (!_ctx || !_ctx->currentFrame) return;
+    auto slot = _frameCaches.find(_ctx->currentFrame);
+    if (slot == _frameCaches.end()) return;
+
+    auto trim = [this](auto &cache, auto release) {
+        for (auto it = cache.begin(); it != cache.end();)
+        {
+            auto &entries = it->second;
+            while (!entries.empty() && _ctx->frameIndex - entries.back().last_used >= 8)
+            {
+                release(entries.back().allocation);
+                entries.pop_back();
+            }
+            if (entries.empty()) it = cache.erase(it);
+            else ++it;
+        }
+    };
+    auto *resources = _ctx->getResources();
+    trim(slot->second.images, [resources](auto image) { resources->destroy_image(image); });
+    trim(slot->second.buffers, [resources](auto buffer) { resources->destroy_buffer(buffer); });
+}
+
 void RGResourceRegistry::shutdown()
 {
     if (_ctx && _ctx->getResources())
@@ -137,6 +163,7 @@ RGImageHandle RGResourceRegistry::add_transient(const RGImageDesc& d)
                 entry.allocation = _ctx->getResources()->create_image(size, d.format, d.usage);
             }
         }
+        entries[use_index].last_used = _ctx->frameIndex;
         rec.allocation = entries[use_index].allocation;
     }
     else
@@ -223,7 +250,8 @@ RGBufferHandle RGResourceRegistry::add_transient(const RGBufferDesc& d)
 				entry.allocation = _ctx->getResources()->create_buffer(d.size, d.usage, d.memoryUsage);
 			}
 		}
-		rec.allocation = entries[use_index].allocation;
+        entries[use_index].last_used = _ctx->frameIndex;
+        rec.allocation = entries[use_index].allocation;
 	}
 	else
 	{

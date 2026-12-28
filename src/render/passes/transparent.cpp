@@ -195,7 +195,7 @@ void TransparentPass::draw_transparent(VkCommandBuffer cmd,
                                     &r.material->materialSet, 0, nullptr);
             if (ctxLocal->textures)
             {
-                ctxLocal->textures->markSetUsed(r.material->materialSet, ctxLocal->frameIndex);
+                ctxLocal->textures->markMaterialUsed(*r.material, ctxLocal->frameIndex);
             }
         }
         if (r.indexBuffer != lastIndexBuffer)

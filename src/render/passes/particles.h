@@ -101,7 +101,7 @@ public:
     // Preload a VFX texture (e.g. "vfx/flame.ktx2"). Safe to call from UI.
     void preload_vfx_texture(const std::string &assetName);
     // Preload all textures referenced by current systems. Call once per frame before ResourceUploads pass is registered.
-    void preload_needed_textures();
+    void preload_textures() override;
 
 private:
     struct FreeRange

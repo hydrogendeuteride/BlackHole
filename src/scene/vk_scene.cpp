@@ -2,7 +2,9 @@
 
 #include "core/context.h"
 #include "core/util/logger.h"
+#if VKR_PLANET
 #include "scene/planet/planet_system.h"
+#endif
 
 #include "glm/gtx/norm.inl"
 #include <cmath>
@@ -111,8 +113,13 @@ void SceneManager::init(EngineContext *context)
 
     _camera_position_local = world_to_local(mainCamera.position_world, get_world_origin());
 
-    _planetSystem = std::make_unique<PlanetSystem>();
-    _planetSystem->init(_context);
+#if VKR_PLANET
+    if (_context->renderer.planets)
+    {
+        _planetSystem = std::make_unique<PlanetSystem>();
+        _planetSystem->init(_context);
+    }
+#endif
 }
 
 WorldVec3 SceneManager::get_world_origin() const
@@ -122,12 +129,15 @@ WorldVec3 SceneManager::get_world_origin() const
 
 void SceneManager::cleanup()
 {
+#if VKR_PLANET
     if (_planetSystem)
     {
         _planetSystem->cleanup();
         _planetSystem.reset();
     }
+#endif
 
+#if VKR_MESH
     // Explicitly clear dynamic instances first to drop any extra shared_ptrs
     // that could keep GPU resources alive.
     clearMeshInstances();
@@ -143,6 +153,7 @@ void SceneManager::cleanup()
                      pendingGLTFRelease.size());
         pendingGLTFRelease.clear(); // drop strong refs → ~LoadedGLTF::clearAll() runs
     }
+#endif
 }
 
 void SceneManager::setSunlightDirection(const glm::vec3& dir)

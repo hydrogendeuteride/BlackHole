@@ -412,7 +412,7 @@ double Engine::sample_planet_terrain_height(const std::string &name, const glm::
 void Engine::set_atmosphere_enabled(bool enabled)
 {
     if (!_engine || !_engine->_context) return;
-    _engine->_context->enableAtmosphere = enabled;
+    _engine->_context->enableAtmosphere = enabled && _engine->_context->renderer.atmosphere;
 }
 
 bool Engine::get_atmosphere_enabled() const
@@ -498,7 +498,7 @@ void Engine::reset_atmosphere_to_earth()
 void Engine::set_planet_clouds_enabled(bool enabled)
 {
     if (!_engine || !_engine->_context) return;
-    _engine->_context->enablePlanetClouds = enabled;
+    _engine->_context->enablePlanetClouds = enabled && _engine->_context->renderer.atmosphere;
 }
 
 bool Engine::get_planet_clouds_enabled() const

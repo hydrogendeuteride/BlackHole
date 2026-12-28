@@ -272,7 +272,7 @@ void PlanetSystem::clear_terrain_materials(TerrainState &state)
         {
             if (mat.materialSet != VK_NULL_HANDLE)
             {
-                textures->unwatchSet(mat.materialSet);
+                textures->unwatch(mat);
             }
         }
     }
@@ -540,6 +540,7 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
     if (black == VK_NULL_HANDLE) black = white;
 
     const std::string desired_albedo_dir = body.terrain_albedo_dir;
+    const VkImageView albedo_fallback = desired_albedo_dir.empty() ? white : checker;
     const bool albedo_dir_changed = desired_albedo_dir != state.bound_albedo_dir;
     if (albedo_dir_changed)
     {
@@ -581,7 +582,7 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         state.bound_specular_dir = desired_specular_dir;
     }
 
-    auto watch_albedo = [&](size_t face_index, VkDescriptorSet set) {
+    auto watch_albedo = [&](size_t face_index, MaterialInstance &material) {
         if (!textures || desired_albedo_dir.empty())
         {
             return;
@@ -601,10 +602,10 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         tk.mipmapped = true;
 
         TextureCache::TextureHandle h = textures->request(tk, tileSampler);
-        textures->watchBinding(h, set, 1u, tileSampler, checker);
+        textures->watchBinding(h, material, 1u, tileSampler, albedo_fallback);
     };
 
-    auto watch_height = [&](size_t face_index, VkDescriptorSet set) {
+    auto watch_height = [&](size_t face_index, MaterialInstance &material) {
         if (!textures || desired_height_dir.empty())
         {
             return;
@@ -625,10 +626,10 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         tk.channels = TextureCache::TextureKey::ChannelsHint::R;
 
         TextureCache::TextureHandle h = textures->request(tk, tileSampler);
-        textures->watchBinding(h, set, 2u, tileSampler, white);
+        textures->watchBinding(h, material, 2u, tileSampler, white);
     };
 
-    auto watch_detail_normal = [&](size_t face_index, VkDescriptorSet set) {
+    auto watch_detail_normal = [&](size_t face_index, MaterialInstance &material) {
         if (!textures || desired_detail_normal_dir.empty())
         {
             return;
@@ -648,10 +649,10 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         tk.mipmapped = true;
 
         TextureCache::TextureHandle h = textures->request(tk, tileSampler);
-        textures->watchBinding(h, set, 3u, tileSampler, flatNormal);
+        textures->watchBinding(h, material, 3u, tileSampler, flatNormal);
     };
 
-    auto watch_cavity = [&](size_t face_index, VkDescriptorSet set) {
+    auto watch_cavity = [&](size_t face_index, MaterialInstance &material) {
         if (!textures || desired_cavity_dir.empty())
         {
             return;
@@ -672,10 +673,10 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         tk.channels = TextureCache::TextureKey::ChannelsHint::R;
 
         TextureCache::TextureHandle h = textures->request(tk, tileSampler);
-        textures->watchBinding(h, set, 4u, tileSampler, white);
+        textures->watchBinding(h, material, 4u, tileSampler, white);
     };
 
-    auto watch_emission = [&](size_t face_index, VkDescriptorSet set) {
+    auto watch_emission = [&](size_t face_index, MaterialInstance &material) {
         if (!textures || desired_emission_dir.empty())
         {
             return;
@@ -695,10 +696,10 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         tk.mipmapped = true;
 
         TextureCache::TextureHandle h = textures->request(tk, tileSampler);
-        textures->watchBinding(h, set, 5u, tileSampler, black);
+        textures->watchBinding(h, material, 5u, tileSampler, black);
     };
 
-    auto watch_specular = [&](size_t face_index, VkDescriptorSet set) {
+    auto watch_specular = [&](size_t face_index, MaterialInstance &material) {
         if (!textures || desired_specular_dir.empty())
         {
             return;
@@ -719,7 +720,7 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         tk.channels = TextureCache::TextureKey::ChannelsHint::R;
 
         TextureCache::TextureHandle h = textures->request(tk, specularSampler);
-        textures->watchBinding(h, set, 6u, specularSampler, black);
+        textures->watchBinding(h, material, 6u, specularSampler, black);
     };
 
     for (size_t face_index = 0; face_index < state.face_materials.size(); ++face_index)
@@ -732,6 +733,8 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
         if (mat.materialSet == VK_NULL_HANDLE)
         {
             mat.materialSet = _earth_patch_material_allocator.allocate(device->device(), _earth_patch_material_layout);
+            mat.spareSet = _earth_patch_material_allocator.allocate(device->device(), _earth_patch_material_layout);
+            mat.bindingCount = 7;
 
             DescriptorWriter writer;
             writer.write_buffer(0,
@@ -740,7 +743,7 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
                                 state.material_constants_stride * face_index,
                                 VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
             writer.write_image(1,
-                               checker,
+                               albedo_fallback,
                                tileSampler,
                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
@@ -771,77 +774,37 @@ void PlanetSystem::ensure_terrain_face_materials(TerrainState &state,
                                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
             writer.update_set(device->device(), mat.materialSet);
 
-            watch_albedo(face_index, mat.materialSet);
-            watch_height(face_index, mat.materialSet);
-            watch_detail_normal(face_index, mat.materialSet);
-            watch_cavity(face_index, mat.materialSet);
-            watch_emission(face_index, mat.materialSet);
-            watch_specular(face_index, mat.materialSet);
+            watch_albedo(face_index, mat);
+            watch_height(face_index, mat);
+            watch_detail_normal(face_index, mat);
+            watch_cavity(face_index, mat);
+            watch_emission(face_index, mat);
+            watch_specular(face_index, mat);
         }
         else if ((albedo_dir_changed || height_dir_changed || detail_normal_dir_changed ||
                   cavity_dir_changed || emission_dir_changed || specular_dir_changed) &&
                  textures &&
                  tileSampler != VK_NULL_HANDLE)
         {
-            textures->unwatchSet(mat.materialSet);
+            textures->unwatch(mat);
 
-            DescriptorWriter writer;
-            if (albedo_dir_changed)
-            {
-                writer.write_image(1,
-                                   checker,
-                                   tileSampler,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            }
-            if (height_dir_changed)
-            {
-                writer.write_image(2,
-                                   white,
-                                   tileSampler,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            }
-            if (detail_normal_dir_changed)
-            {
-                writer.write_image(3,
-                                   flatNormal,
-                                   tileSampler,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            }
-            if (cavity_dir_changed)
-            {
-                writer.write_image(4,
-                                   white,
-                                   tileSampler,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            }
-            if (emission_dir_changed)
-            {
-                writer.write_image(5,
-                                   black,
-                                   tileSampler,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            }
-            if (specular_dir_changed)
-            {
-                writer.write_image(6,
-                                   black,
-                                   specularSampler,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            }
-            writer.update_set(device->device(), mat.materialSet);
+            // Reset changed bindings through the cache; the set may be in flight.
+            const auto reset = [&](bool changed, uint32_t binding, VkSampler sampler, VkImageView view) {
+                if (changed) textures->watchBindingReplace(TextureCache::InvalidHandle, mat, binding, sampler, view);
+            };
+            reset(albedo_dir_changed, 1u, tileSampler, albedo_fallback);
+            reset(height_dir_changed, 2u, tileSampler, white);
+            reset(detail_normal_dir_changed, 3u, tileSampler, flatNormal);
+            reset(cavity_dir_changed, 4u, tileSampler, white);
+            reset(emission_dir_changed, 5u, tileSampler, black);
+            reset(specular_dir_changed, 6u, specularSampler, black);
 
-            watch_albedo(face_index, mat.materialSet);
-            watch_height(face_index, mat.materialSet);
-            watch_detail_normal(face_index, mat.materialSet);
-            watch_cavity(face_index, mat.materialSet);
-            watch_emission(face_index, mat.materialSet);
-            watch_specular(face_index, mat.materialSet);
+            watch_albedo(face_index, mat);
+            watch_height(face_index, mat);
+            watch_detail_normal(face_index, mat);
+            watch_cavity(face_index, mat);
+            watch_emission(face_index, mat);
+            watch_specular(face_index, mat);
         }
     }
 }

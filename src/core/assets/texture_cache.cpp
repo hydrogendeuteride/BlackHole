@@ -8,8 +8,8 @@
 #include "stb_image.h"
 #include <ktx.h>
 #include <ktxvulkan.h>
-#include <algorithm>
 #include "core/device/device.h"
+#include "core/engine.h"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -75,10 +75,18 @@ void TextureCache::cleanup()
         }
         e.state = EntryState::Evicted;
     }
+    // The engine waits for the device before cleanup.
+    for (RetiredImage &r : _retiredImages)
+    {
+        rm->destroy_image(r.image);
+    }
+    _retiredImages.clear();
+    _pendingWrites.clear();
+    _swapFrames.clear();
     _residentBytes = 0;
     _lastPumpUploadedBytes.store(0, std::memory_order_relaxed);
     _lookup.clear();
-    _setToHandles.clear();
+    _materialHandles.clear();
 }
 
 TextureCache::TextureHandle TextureCache::request(const TextureKey &key, VkSampler sampler)
@@ -155,92 +163,91 @@ TextureCache::TextureHandle TextureCache::request(const TextureKey &key, VkSampl
     return h;
 }
 
-void TextureCache::watchBinding(TextureHandle handle, VkDescriptorSet set, uint32_t binding,
+void TextureCache::setRenderFence(VkFence fence)
+{
+    std::lock_guard<std::mutex> lock(_entriesMutex);
+    _renderFence = fence;
+}
+
+void TextureCache::waitForReaders()
+{
+    // Material sets are shared across frame slots. The latest graphics submission
+    // covers all earlier draws, so only the first rewrite needs to wait.
+    if (!_renderFence) return;
+    VK_CHECK(vkWaitForFences(_context->getDevice()->device(), 1, &_renderFence, VK_TRUE, UINT64_MAX));
+    _renderFence = VK_NULL_HANDLE;
+}
+
+void TextureCache::watchBinding(TextureHandle handle, MaterialInstance &mat, uint32_t binding,
                                 VkSampler sampler, VkImageView fallbackView)
 {
     std::lock_guard<std::mutex> lock(_entriesMutex);
     if (handle == InvalidHandle) return;
     if (handle >= _entries.size()) return;
+    if (mat.materialSet == VK_NULL_HANDLE) return;
     Entry &e = _entries[handle];
     // Track patch
     Patch p{};
-    p.set = set;
+    p.mat = &mat;
     p.binding = binding;
     p.sampler = sampler ? sampler : e.sampler;
     p.fallbackView = fallbackView;
     e.patches.push_back(p);
 
-    // Back-reference for fast per-set markUsed
-    _setToHandles[set].push_back(handle);
+    // Back-reference for fast per-material markUsed
+    _materialHandles[&mat].push_back(handle);
 
-    // If the texture is already resident, immediately patch the new descriptor
-    // so re-spawned models using cached textures get the correct bindings.
-    if (e.state == EntryState::Resident && e.image.imageView != VK_NULL_HANDLE && set != VK_NULL_HANDLE)
+    // If the texture is already resident, patch the new binding so re-spawned
+    // models using cached textures get the correct bindings.
+    if (e.state == EntryState::Resident && e.image.imageView != VK_NULL_HANDLE)
     {
-        if (!_context || !_context->getDevice()) return;
-        DescriptorWriter writer;
-        writer.write_image(static_cast<int>(binding), e.image.imageView,
-                           p.sampler ? p.sampler : e.sampler,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-        writer.update_set(_context->getDevice()->device(), set);
+        queueWrite(&mat, binding, e.image.imageView, p.sampler);
     }
 }
 
-void TextureCache::watchBindingReplace(TextureHandle handle, VkDescriptorSet set, uint32_t binding,
+void TextureCache::watchBindingReplace(TextureHandle handle, MaterialInstance &mat, uint32_t binding,
                                        VkSampler sampler, VkImageView fallbackView)
 {
     std::lock_guard<std::mutex> lock(_entriesMutex);
-    if (set == VK_NULL_HANDLE) return;
+    if (mat.materialSet == VK_NULL_HANDLE) return;
 
     // Remove any existing watches for this exact binding so future uploads won't re-patch it.
     for (Entry &e : _entries)
     {
         auto &patches = e.patches;
         patches.erase(std::remove_if(patches.begin(), patches.end(),
-                                     [&](const Patch &p) { return p.set == set && p.binding == binding; }),
+                                     [&](const Patch &p) { return p.mat == &mat && p.binding == binding; }),
                       patches.end());
     }
 
-    // Immediately rewrite the descriptor to fallback to avoid leaving a stale binding active.
+    // Rewrite the binding to fallback to avoid leaving a stale binding active.
     VkSampler effectiveSampler = sampler;
     if (effectiveSampler == VK_NULL_HANDLE && handle != InvalidHandle && handle < _entries.size())
     {
         effectiveSampler = _entries[handle].sampler;
     }
-    if (_context && _context->getDevice() && fallbackView != VK_NULL_HANDLE && effectiveSampler != VK_NULL_HANDLE)
+    if (fallbackView != VK_NULL_HANDLE && effectiveSampler != VK_NULL_HANDLE)
     {
-        DescriptorWriter writer;
-        writer.write_image(static_cast<int>(binding), fallbackView, effectiveSampler,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-        writer.update_set(_context->getDevice()->device(), set);
+        queueWrite(&mat, binding, fallbackView, effectiveSampler);
     }
 
-    // Rebuild per-set back-references so markSetUsed() stays correct and doesn't accumulate duplicates.
+    // Rebuild per-material back-references so markMaterialUsed() stays correct and doesn't accumulate duplicates.
     std::vector<TextureHandle> handles;
     handles.reserve(8);
     for (TextureHandle h = 0; h < _entries.size(); ++h)
     {
         const Entry &e = _entries[h];
-        bool hasSetPatch = false;
-        for (const Patch &p : e.patches)
-        {
-            if (p.set == set)
-            {
-                hasSetPatch = true;
-                break;
-            }
-        }
-        if (hasSetPatch) handles.push_back(h);
+        const bool watched = std::any_of(e.patches.begin(), e.patches.end(),
+                                         [&](const Patch &p) { return p.mat == &mat; });
+        if (watched) handles.push_back(h);
     }
     if (handles.empty())
     {
-        _setToHandles.erase(set);
+        _materialHandles.erase(&mat);
     }
     else
     {
-        _setToHandles[set] = std::move(handles);
+        _materialHandles[&mat] = std::move(handles);
     }
 
     // Register the new watch (or act as a clear-only operation if handle is invalid).
@@ -249,47 +256,48 @@ void TextureCache::watchBindingReplace(TextureHandle handle, VkDescriptorSet set
 
     Entry &e = _entries[handle];
     Patch p{};
-    p.set = set;
+    p.mat = &mat;
     p.binding = binding;
     p.sampler = sampler ? sampler : e.sampler;
     p.fallbackView = fallbackView;
     e.patches.push_back(p);
 
-    auto &setHandles = _setToHandles[set];
-    if (std::find(setHandles.begin(), setHandles.end(), handle) == setHandles.end())
+    auto &matHandles = _materialHandles[&mat];
+    if (std::find(matHandles.begin(), matHandles.end(), handle) == matHandles.end())
     {
-        setHandles.push_back(handle);
+        matHandles.push_back(handle);
     }
 
-    // If the texture is already resident, patch the descriptor immediately.
-    if (e.state == EntryState::Resident && e.image.imageView != VK_NULL_HANDLE && _context && _context->getDevice())
+    if (e.state == EntryState::Resident && e.image.imageView != VK_NULL_HANDLE)
     {
-        DescriptorWriter writer;
-        writer.write_image(static_cast<int>(binding), e.image.imageView,
-                           p.sampler ? p.sampler : e.sampler,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-        writer.update_set(_context->getDevice()->device(), set);
+        queueWrite(&mat, binding, e.image.imageView, p.sampler);
     }
 }
 
-void TextureCache::unwatchSet(VkDescriptorSet set)
+void TextureCache::unwatch(MaterialInstance &mat)
 {
     std::lock_guard<std::mutex> lock(_entriesMutex);
-    if (set == VK_NULL_HANDLE) return;
-    auto it = _setToHandles.find(set);
-    if (it == _setToHandles.end()) return;
 
-    const auto &handles = it->second;
-    for (TextureHandle h : handles)
+    // Callers may destroy the material next, so queued writes cannot wait.
+    auto pending = _pendingWrites.find(&mat);
+    if (pending != _pendingWrites.end())
+    {
+        applyWrites(mat, pending->second, true);
+        _pendingWrites.erase(pending);
+    }
+
+    auto it = _materialHandles.find(&mat);
+    if (it == _materialHandles.end()) return;
+
+    for (TextureHandle h : it->second)
     {
         if (h >= _entries.size()) continue;
         auto &patches = _entries[h].patches;
         patches.erase(std::remove_if(patches.begin(), patches.end(),
-                                     [&](const Patch &p){ return p.set == set; }),
+                                     [&](const Patch &p){ return p.mat == &mat; }),
                       patches.end());
     }
-    _setToHandles.erase(it);
+    _materialHandles.erase(it);
 }
 
 void TextureCache::markUsed(TextureHandle handle, uint32_t frameIndex)
@@ -300,11 +308,11 @@ void TextureCache::markUsed(TextureHandle handle, uint32_t frameIndex)
     _entries[handle].lastUsedFrame = frameIndex;
 }
 
-void TextureCache::markSetUsed(VkDescriptorSet set, uint32_t frameIndex)
+void TextureCache::markMaterialUsed(const MaterialInstance &mat, uint32_t frameIndex)
 {
     std::lock_guard<std::mutex> lock(_entriesMutex);
-    auto it = _setToHandles.find(set);
-    if (it == _setToHandles.end()) return;
+    auto it = _materialHandles.find(&mat);
+    if (it == _materialHandles.end()) return;
     for (TextureHandle h : it->second)
     {
         if (h < _entries.size())
@@ -462,36 +470,146 @@ void TextureCache::startLoad(Entry &e, ResourceManager & /*rm*/)
 
 void TextureCache::patchReadyEntry(const Entry &e)
 {
-    if (!_context || !_context->getDevice()) return;
     if (e.state != EntryState::Resident) return;
-
-    DescriptorWriter writer;
     for (const Patch &p : e.patches)
     {
-        if (p.set == VK_NULL_HANDLE) continue;
-        writer.clear();
-        writer.write_image(static_cast<int>(p.binding), e.image.imageView,
-                           p.sampler ? p.sampler : e.sampler,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-        writer.update_set(_context->getDevice()->device(), p.set);
+        queueWrite(p.mat, p.binding, e.image.imageView, p.sampler ? p.sampler : e.sampler);
     }
 }
 
 void TextureCache::patchToFallback(const Entry &e)
 {
-    if (!_context || !_context->getDevice()) return;
-    DescriptorWriter writer;
     for (const Patch &p : e.patches)
     {
-        if (p.set == VK_NULL_HANDLE || p.fallbackView == VK_NULL_HANDLE) continue;
-        writer.clear();
-        writer.write_image(static_cast<int>(p.binding), p.fallbackView,
-                           p.sampler ? p.sampler : e.sampler,
+        if (p.fallbackView == VK_NULL_HANDLE) continue;
+        queueWrite(p.mat, p.binding, p.fallbackView, p.sampler ? p.sampler : e.sampler);
+    }
+}
+
+uint32_t TextureCache::currentFrame() const
+{
+    return _context ? _context->frameIndex : 0u;
+}
+
+void TextureCache::queueWrite(MaterialInstance *mat, uint32_t binding, VkImageView view, VkSampler sampler)
+{
+    if (!mat || view == VK_NULL_HANDLE) return;
+    auto &writes = _pendingWrites[mat];
+    auto it = std::find_if(writes.begin(), writes.end(),
+                           [&](const SetWrite &w) { return w.binding == binding; });
+    if (it != writes.end())
+    {
+        // Retired images still depend on the first pending write to this binding.
+        it->view = view;
+        it->sampler = sampler;
+    }
+    else
+    {
+        writes.push_back(SetWrite{binding, view, sampler, ++_writeSeq});
+    }
+}
+
+bool TextureCache::applyWrites(MaterialInstance &mat, const std::vector<SetWrite> &writes, bool force)
+{
+    if (!_context || !_context->getDevice() || mat.materialSet == VK_NULL_HANDLE) return true;
+    const VkDevice device = _context->getDevice()->device();
+    const uint32_t now = currentFrame();
+
+    VkDescriptorSet target = mat.materialSet;
+    bool swap = false;
+    if (mat.spareSet != VK_NULL_HANDLE && mat.bindingCount > 0)
+    {
+        // Frames up to the swap frame may use the old set; frame N waits for N-FRAME_OVERLAP.
+        auto stamp = _swapFrames.find(&mat);
+        swap = stamp == _swapFrames.end() || now - stamp->second >= FRAME_OVERLAP;
+        if (!swap && !force) return false;
+    }
+
+    if (swap)
+    {
+        std::vector<VkCopyDescriptorSet> copies(mat.bindingCount);
+        for (uint32_t b = 0; b < mat.bindingCount; ++b)
+        {
+            copies[b] = VkCopyDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET,
+                .srcSet = mat.materialSet,
+                .srcBinding = b,
+                .dstSet = mat.spareSet,
+                .dstBinding = b,
+                .descriptorCount = 1,
+            };
+        }
+        vkUpdateDescriptorSets(device, 0, nullptr, static_cast<uint32_t>(copies.size()), copies.data());
+        target = mat.spareSet;
+    }
+    else
+    {
+        // No idle set to write: wait until no submitted frame reads this one.
+        waitForReaders();
+    }
+
+    DescriptorWriter writer;
+    for (const SetWrite &w : writes)
+    {
+        writer.write_image(static_cast<int>(w.binding), w.view, w.sampler,
                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-        writer.update_set(_context->getDevice()->device(), p.set);
     }
+    writer.update_set(device, target);
+
+    if (swap)
+    {
+        std::swap(mat.materialSet, mat.spareSet);
+        _swapFrames[&mat] = now;
+    }
+    return true;
+}
+
+void TextureCache::flushWrites()
+{
+    const uint32_t now = currentFrame();
+    uint64_t minPending = std::numeric_limits<uint64_t>::max();
+    for (auto it = _pendingWrites.begin(); it != _pendingWrites.end();)
+    {
+        if (applyWrites(*it->first, it->second, false))
+        {
+            it = _pendingWrites.erase(it);
+            continue;
+        }
+        for (const SetWrite &w : it->second) minPending = std::min(minPending, w.seq);
+        ++it;
+    }
+
+    for (auto it = _swapFrames.begin(); it != _swapFrames.end();)
+    {
+        if (now - it->second >= FRAME_OVERLAP) it = _swapFrames.erase(it);
+        else ++it;
+    }
+
+    for (auto it = _retiredImages.begin(); it != _retiredImages.end();)
+    {
+        if (!it->applied && it->seq < minPending)
+        {
+            it->applied = true;
+            it->appliedFrame = now;
+        }
+        if (it->applied && now - it->appliedFrame >= FRAME_OVERLAP)
+        {
+            if (_context && _context->getResources()) _context->getResources()->destroy_image(it->image);
+            it = _retiredImages.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
+
+void TextureCache::retireImage(AllocatedImage &image)
+{
+    if (image.image != VK_NULL_HANDLE)
+    {
+        _retiredImages.push_back(RetiredImage{image, _writeSeq});
+    }
+    image = {};
 }
 
 void TextureCache::pumpLoads(ResourceManager &rm, FrameResources &)
@@ -538,6 +656,8 @@ void TextureCache::pumpLoads(ResourceManager &rm, FrameResources &)
 
     // Optionally trim retained compressed sources to CPU budget.
     evictCpuToBudget();
+
+    flushWrites();
 }
 
 void TextureCache::evictToBudget(size_t budgetBytes)
@@ -573,13 +693,12 @@ void TextureCache::evictToBudget(size_t budgetBytes)
         // Rewrite watchers back to fallback before destroying
         patchToFallback(e);
 
-        Logger::debug("[TextureCache] evictToBudget destroy handle={} path='{}' bytes={} residentBytesBefore={}",
+        Logger::debug("[TextureCache] evictToBudget retire handle={} path='{}' bytes={} residentBytesBefore={}",
                       h,
                       e.path.empty() ? "<bytes>" : e.path,
                       e.sizeBytes,
                       _residentBytes);
-        _context->getResources()->destroy_image(e.image);
-        e.image = {};
+        retireImage(e.image);
         e.state = EntryState::Evicted;
         e.lastEvictedFrame = now;
         e.nextAttemptFrame = std::max(e.nextAttemptFrame, now + _reloadCooldownFrames);
@@ -635,15 +754,14 @@ bool TextureCache::unload(TextureHandle handle, bool drop_source_bytes)
 
         if (_context && _context->getResources())
         {
-            Logger::debug("[TextureCache] unload destroy handle={} path='{}' bytes={} residentBytesBefore={}",
+            Logger::debug("[TextureCache] unload retire handle={} path='{}' bytes={} residentBytesBefore={}",
                           handle,
                           e.path.empty() ? "<bytes>" : e.path,
                           e.sizeBytes,
                           _residentBytes);
-            _context->getResources()->destroy_image(e.image);
         }
 
-        e.image = {};
+        retireImage(e.image);
         if (_residentBytes >= e.sizeBytes) _residentBytes -= e.sizeBytes; else _residentBytes = 0;
     }
 
@@ -1083,6 +1201,7 @@ size_t TextureCache::drainReadyUploads(ResourceManager &rm, size_t budgetBytes)
 
         _residentBytes += e.sizeBytes;
         e.state = EntryState::Resident;
+        e.lastUsedFrame = now; // Keep the image alive through this frame's queued upload.
         e.nextAttemptFrame = 0; // clear backoff after success
 
         // Drop source bytes if policy says so (only for Bytes-backed keys).
@@ -1168,13 +1287,12 @@ bool TextureCache::tryMakeSpace(size_t bytesNeeded, uint32_t now)
         if (e.pinned) continue;
 
         patchToFallback(e);
-        Logger::debug("[TextureCache] tryMakeSpace destroy handle={} path='{}' bytes={} residentBytesBefore={}",
+        Logger::debug("[TextureCache] tryMakeSpace retire handle={} path='{}' bytes={} residentBytesBefore={}",
                       h,
                       e.path.empty() ? "<bytes>" : e.path,
                       e.sizeBytes,
                       _residentBytes);
-        _context->getResources()->destroy_image(e.image);
-        e.image = {};
+        retireImage(e.image);
         e.state = EntryState::Evicted;
         e.lastEvictedFrame = now;
         e.nextAttemptFrame = std::max(e.nextAttemptFrame, now + _reloadCooldownFrames);
@@ -1253,6 +1371,13 @@ VkImageView TextureCache::imageView(TextureHandle handle) const
     const Entry &e = _entries[handle];
     if (e.state != EntryState::Resident) return VK_NULL_HANDLE;
     return e.image.imageView;
+}
+
+bool TextureCache::loading() const
+{
+    std::lock_guard<std::mutex> lock(_entriesMutex);
+    return !_pendingWrites.empty() || std::any_of(_entries.begin(), _entries.end(),
+                       [](const Entry &entry) { return entry.state == EntryState::Loading; });
 }
 
 size_t TextureCache::decode_queue_depth() const

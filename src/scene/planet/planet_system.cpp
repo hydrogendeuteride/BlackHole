@@ -275,7 +275,7 @@ void PlanetSystem::cleanup()
             {
                 if (mat.materialSet != VK_NULL_HANDLE)
                 {
-                    textures->unwatchSet(mat.materialSet);
+                    textures->unwatch(mat);
                 }
             }
         }
@@ -840,7 +840,7 @@ void PlanetSystem::update_and_emit(const SceneManager &scene, DrawContext &draw_
                 {
                     if (mat.materialSet != VK_NULL_HANDLE)
                     {
-                        _context->textures->markSetUsed(mat.materialSet, _context->frameIndex);
+                        _context->textures->markMaterialUsed(mat, _context->frameIndex);
                     }
                 }
             }
@@ -1046,7 +1046,8 @@ void PlanetSystem::update_and_emit(const SceneManager &scene, DrawContext &draw_
 
                 draw_context.OpaqueSurfaces.push_back(obj);
 
-                const bool ocean_enabled = !body.terrain_specular_dir.empty() && (body.specular_strength > 0.0f);
+                const bool ocean_enabled = _context->renderer.ocean && !body.terrain_specular_dir.empty() &&
+                                           body.specular_strength > 0.0f;
                 if (ocean_enabled)
                 {
                     OceanRenderObject ocean{};

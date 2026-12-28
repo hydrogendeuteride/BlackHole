@@ -178,9 +178,7 @@ void LightingPass::register_graph(RenderGraph *graph,
                                   RGImageHandle gbufferNormal,
                                   RGImageHandle gbufferAlbedo,
                                   RGImageHandle gbufferExtra,
-                                  std::span<RGImageHandle> shadowCascades,
-                                  std::span<RGImageHandle> spotShadowMaps,
-                                  std::span<RGImageHandle> pointShadowFaces,
+                                  const ShadowMaps &maps,
                                   CloudShadowMap cloudShadow)
 {
     if (!graph || !drawHandle.valid() || !gbufferPosition.valid() || !gbufferNormal.valid() || !gbufferAlbedo.valid() ||
@@ -192,32 +190,23 @@ void LightingPass::register_graph(RenderGraph *graph,
     graph->add_pass(
         "Lighting",
         RGPassType::Graphics,
-        [drawHandle, gbufferPosition, gbufferNormal, gbufferAlbedo, gbufferExtra, shadowCascades, spotShadowMaps, pointShadowFaces, cloudShadow](RGPassBuilder &builder, EngineContext *)
+        [&](RGPassBuilder &builder, EngineContext *)
         {
             builder.read(gbufferPosition, RGImageUsage::SampledFragment);
             builder.read(gbufferNormal, RGImageUsage::SampledFragment);
             builder.read(gbufferAlbedo, RGImageUsage::SampledFragment);
             builder.read(gbufferExtra, RGImageUsage::SampledFragment);
             if (cloudShadow.image.valid()) builder.read(cloudShadow.image, RGImageUsage::SampledFragment);
-            for (size_t i = 0; i < shadowCascades.size(); ++i)
-            {
-                if (shadowCascades[i].valid()) builder.read(shadowCascades[i], RGImageUsage::SampledFragment);
-            }
-            for (size_t i = 0; i < spotShadowMaps.size(); ++i)
-            {
-                if (spotShadowMaps[i].valid()) builder.read(spotShadowMaps[i], RGImageUsage::SampledFragment);
-            }
-            for (size_t i = 0; i < pointShadowFaces.size(); ++i)
-            {
-                if (pointShadowFaces[i].valid()) builder.read(pointShadowFaces[i], RGImageUsage::SampledFragment);
-            }
+            for (auto image : maps.cascades) builder.read(image, RGImageUsage::SampledFragment);
+            for (auto image : maps.spots) builder.read(image, RGImageUsage::SampledFragment);
+            for (auto image : maps.points) builder.read(image, RGImageUsage::SampledFragment);
 
             builder.write_color(drawHandle);
         },
-        [this, drawHandle, gbufferPosition, gbufferNormal, gbufferAlbedo, gbufferExtra, shadowCascades, spotShadowMaps, pointShadowFaces, cloudShadow](VkCommandBuffer cmd, const RGPassResources &res, EngineContext *ctx)
+        [=, this](VkCommandBuffer cmd, const RGPassResources &res, EngineContext *ctx)
         {
             draw_lighting(cmd, ctx, res, drawHandle, gbufferPosition, gbufferNormal, gbufferAlbedo, gbufferExtra,
-                          shadowCascades, spotShadowMaps, pointShadowFaces, cloudShadow);
+                          maps, cloudShadow);
         });
 }
 
@@ -229,9 +218,7 @@ void LightingPass::draw_lighting(VkCommandBuffer cmd,
                                  RGImageHandle gbufferNormal,
                                  RGImageHandle gbufferAlbedo,
                                  RGImageHandle gbufferExtra,
-                                 std::span<RGImageHandle> shadowCascades,
-                                 std::span<RGImageHandle> spotShadowMaps,
-                                 std::span<RGImageHandle> pointShadowFaces,
+                                 const ShadowMaps &maps,
                                  CloudShadowMap cloudShadow)
 {
     EngineContext *ctxLocal = context ? context : _context;
@@ -390,18 +377,17 @@ void LightingPass::draw_lighting(VkCommandBuffer cmd,
     VkDescriptorSet shadowSet = ctxLocal->currentFrame->_frameDescriptors.allocate(
         deviceManager->device(), _shadowDescriptorLayout);
     {
-        const uint32_t cascadeCount = std::min<uint32_t>(kShadowCascadeCount, static_cast<uint32_t>(shadowCascades.size()));
         std::array<VkDescriptorImageInfo, kShadowCascadeCount> infos{};
-        for (uint32_t i = 0; i < cascadeCount; ++i)
+        for (uint32_t i = 0; i < kShadowCascadeCount; ++i)
         {
             infos[i].sampler = ctxLocal->getSamplers()->shadowLinearClamp();
-            infos[i].imageView = resources.image_view(shadowCascades[i]);
+            infos[i].imageView = resources.image_view(maps.cascades[i]);
             infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
         VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = shadowSet;
         write.dstBinding = 0;
-        write.descriptorCount = cascadeCount;
+        write.descriptorCount = kShadowCascadeCount;
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo = infos.data();
         vkUpdateDescriptorSets(deviceManager->device(), 1, &write, 0, nullptr);
@@ -444,11 +430,7 @@ void LightingPass::draw_lighting(VkCommandBuffer cmd,
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipelineLayout, 3, 1, &iblSet, 0, nullptr);
 
     // Spot shadow maps descriptor set (set = 4).
-    VkImageView fallbackDepthView = VK_NULL_HANDLE;
-    if (!shadowCascades.empty())
-    {
-        fallbackDepthView = resources.image_view(shadowCascades[0]);
-    }
+    const VkImageView fallbackDepthView = resources.image_view(maps.cascades.front());
     if (fallbackDepthView == VK_NULL_HANDLE)
     {
         return;
@@ -462,9 +444,9 @@ void LightingPass::draw_lighting(VkCommandBuffer cmd,
         {
             infos[i].sampler = ctxLocal->getSamplers()->shadowLinearClamp();
             infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            if (i < spotShadowMaps.size() && spotShadowMaps[i].valid())
+            if (i < maps.spots.size() && maps.spots[i].valid())
             {
-                VkImageView v = resources.image_view(spotShadowMaps[i]);
+                VkImageView v = resources.image_view(maps.spots[i]);
                 infos[i].imageView = (v != VK_NULL_HANDLE) ? v : fallbackDepthView;
             }
             else
@@ -491,9 +473,9 @@ void LightingPass::draw_lighting(VkCommandBuffer cmd,
         {
             infos[i].sampler = ctxLocal->getSamplers()->shadowLinearClamp();
             infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            if (i < pointShadowFaces.size() && pointShadowFaces[i].valid())
+            if (i < maps.points.size() && maps.points[i].valid())
             {
-                VkImageView v = resources.image_view(pointShadowFaces[i]);
+                VkImageView v = resources.image_view(maps.points[i]);
                 infos[i].imageView = (v != VK_NULL_HANDLE) ? v : fallbackDepthView;
             }
             else

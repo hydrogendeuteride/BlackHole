@@ -365,7 +365,7 @@ void AtmospherePass::execute(VkCommandBuffer)
     // Executed via render graph.
 }
 
-void AtmospherePass::preload_cloud_textures()
+void AtmospherePass::preload_textures()
 {
     ensure_cloud_textures(_context);
 }

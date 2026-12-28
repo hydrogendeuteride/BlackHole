@@ -97,7 +97,8 @@ void ImGuiSystem::init(EngineContext *context)
 
     ImGuiIO &io = ImGui::GetIO();
 
-    _swapchain_format = _context->getSwapchain()->swapchainImageFormat();
+    // HDR composites this same SDR UI pipeline via a transparent intermediate.
+    _swapchain_format = SwapchainManager::sdr_format;
 
     _dpi_scale = std::clamp(computeDpiScale(), 0.5f, 4.0f);
     _layout_scale = computeLayoutScale();
@@ -294,10 +295,8 @@ void ImGuiSystem::onSwapchainRecreated()
         return;
     }
 
-    const auto &images = _context->getSwapchain()->swapchainImages();
-    uint32_t image_count = images.empty() ? 3u : clamp_imgui_image_count(static_cast<uint32_t>(images.size()));
-    ImGui_ImplVulkan_SetMinImageCount(image_count);
-
+    // The backend's vertex buffer ring tracks frames in flight, not swapchain images.
+    // Keep it on resize instead of invoking the backend's device-wide idle wait.
     updateFramebufferScale();
 }
 
@@ -462,10 +461,10 @@ void ImGuiSystem::rebuildFonts()
     if (_initialized)
     {
         // In-flight frames may still sample the old atlas and the texture is
-        // destroyed immediately, so drain the GPU first.
+        // destroyed immediately, so drain the graphics queue first.
         if (_context && _context->getDevice())
         {
-            vkDeviceWaitIdle(_context->getDevice()->device());
+            VK_CHECK(vkQueueWaitIdle(_context->getDevice()->graphicsQueue()));
         }
         ImGui_ImplVulkan_DestroyFontsTexture();
     }

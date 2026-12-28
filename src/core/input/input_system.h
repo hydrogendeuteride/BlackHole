@@ -65,6 +65,7 @@ enum class Key : uint16_t
     Comma = 54,
     Period = 55,
     Slash = 56,
+    F9 = 66,
 
     Delete = 76,
     ArrowRight = 79,

@@ -6,7 +6,8 @@
 class DeviceManager
 {
 public:
-    void init_vulkan(struct SDL_Window *window);
+    void init_vulkan(struct SDL_Window *window, bool compute_only = false, bool request_float64 = false);
+    bool shaderFloat64Enabled() const { return _shaderFloat64; }
 
     void cleanup();
 
@@ -16,6 +17,8 @@ public:
     VkSurfaceKHR surface() const { return _surface; }
     VkQueue graphicsQueue() const { return _graphicsQueue; }
     uint32_t graphicsQueueFamily() const { return _graphicsQueueFamily; }
+    VkQueue backgroundComputeQueue() const { return _computeQueue; }
+    uint32_t backgroundComputeFamily() const { return _computeQueueFamily; }
     VmaAllocator allocator() const { return _allocator; }
     VkDebugUtilsMessengerEXT debugMessenger() { return _debug_messenger; }
 
@@ -31,11 +34,14 @@ private:
     VkSurfaceKHR _surface = nullptr;
     VkQueue _graphicsQueue = nullptr;
     uint32_t _graphicsQueueFamily = 0;
+    VkQueue _computeQueue = VK_NULL_HANDLE;
+    uint32_t _computeQueueFamily = VK_QUEUE_FAMILY_IGNORED;
     VmaAllocator _allocator = nullptr;
 
     DeletionQueue _deletionQueue;
 
     // Cached feature support flags
+    bool _shaderFloat64{false};
     bool _rayQuerySupported{false};
     bool _accelStructSupported{false};
 };

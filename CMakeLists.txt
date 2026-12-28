@@ -28,7 +28,7 @@ if(WIN32)
     endif()
 endif()
 
-find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
+find_package(Vulkan REQUIRED)
 
 # By default, keep runtime artifacts in the legacy source-root bin/ layout.
 # This matches the previous workflow and keeps run paths stable, while still
@@ -53,61 +53,87 @@ unset(_vulkan_engine_cfg_dir)
 # BVH2's CMake enables tests by default, which would FetchContent googletest.
 set(BVH2_ENABLE_TESTS OFF CACHE BOOL "Disable BVH2 tests (offline builds)" FORCE)
 
-option(VULKAN_ENGINE_USE_JOLT "Build with Jolt Physics (vendored in third_party/JoltPhysics)" ON)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    option(VULKAN_ENGINE_BUILD_APP "Build the blackhole sample executable" ON)
+endif()
+option(VULKAN_ENGINE_USE_JOLT "Build with Jolt Physics (vendored in third_party/JoltPhysics)" "${VULKAN_ENGINE_BUILD_APP}")
 option(VULKAN_ENGINE_JOLT_DOUBLE_PRECISION "Build Jolt with double precision math (JPH_DOUBLE_PRECISION)" ON)
 # The renderer uses Vulkan directly. Jolt's optional GPU backends also require DXC.
 option(JPH_USE_VK "Build Jolt's Vulkan compute backend" OFF)
 option(JPH_USE_DX12 "Build Jolt's DirectX compute backend" OFF)
-option(VULKAN_ENGINE_BUILD_APP "Include the blackhole sample executable in the default build" ON)
 option(VULKAN_ENGINE_BUILD_TESTS "Build unit tests" OFF)
 
-option(VULKAN_ENGINE_NATIVE_CPU "Optimize x86 code for the build host instead of the AVX2 target" OFF)
-
-add_library(vulkan_engine_cpu_options INTERFACE)
-add_library(vulkan_engine::cpu_options ALIAS vulkan_engine_cpu_options)
-
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$")
-    if(MSVC)
-        if(VULKAN_ENGINE_NATIVE_CPU AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-            target_compile_options(vulkan_engine_cpu_options INTERFACE /clang:-march=native)
-        else()
-            target_compile_options(vulkan_engine_cpu_options INTERFACE /arch:AVX2)
+set(VULKAN_RENDERER_SOURCE_DIR "" CACHE PATH "Override the shared Vulkan renderer")
+if(NOT VULKAN_RENDERER_SOURCE_DIR)
+    foreach(candidate IN ITEMS "../QuaternionEngine" "external/QuaternionEngine")
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${candidate}/src/cmake/renderer_features.cmake")
+            get_filename_component(VULKAN_RENDERER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${candidate}" ABSOLUTE)
+            break()
         endif()
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-        if(VULKAN_ENGINE_NATIVE_CPU)
-            target_compile_options(vulkan_engine_cpu_options INTERFACE -march=native)
-        else()
-            target_compile_options(vulkan_engine_cpu_options INTERFACE
-                -mavx2 -mbmi -mpopcnt -mlzcnt -mf16c -mfma)
+    endforeach()
+endif()
+if(VULKAN_ENGINE_BUILD_APP AND VULKAN_RENDERER_SOURCE_DIR)
+    function(add_external_renderer)
+        set(VULKAN_ENGINE_BUILD_APP OFF)
+        set(VULKAN_ENGINE_BUILD_TESTS OFF)
+        set(VULKAN_ENGINE_OUTPUT_TO_SOURCE_ROOT OFF)
+        # The app compiles both shader sets into its own output directory.
+        set(VULKAN_ENGINE_BUILD_SHADERS OFF)
+        if(NOT DEFINED VULKAN_RENDERER_FEATURES OR VULKAN_RENDERER_FEATURES STREQUAL "AUTO")
+            set(VULKAN_RENDERER_FEATURES MESH SHADOWS SSR)
+        endif()
+        add_subdirectory("${VULKAN_RENDERER_SOURCE_DIR}" renderer)
+    endfunction()
+    add_external_renderer()
+else()
+    option(VULKAN_ENGINE_NATIVE_CPU "Optimize x86 code for the build host instead of the AVX2 target" OFF)
+
+    add_library(vulkan_engine_cpu_options INTERFACE)
+    add_library(vulkan_engine::cpu_options ALIAS vulkan_engine_cpu_options)
+
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$")
+        if(MSVC)
+            if(VULKAN_ENGINE_NATIVE_CPU AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+                target_compile_options(vulkan_engine_cpu_options INTERFACE /clang:-march=native)
+            else()
+                target_compile_options(vulkan_engine_cpu_options INTERFACE /arch:AVX2)
+            endif()
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+            if(VULKAN_ENGINE_NATIVE_CPU)
+                target_compile_options(vulkan_engine_cpu_options INTERFACE -march=native)
+            else()
+                target_compile_options(vulkan_engine_cpu_options INTERFACE
+                    -mavx2 -mbmi -mpopcnt -mlzcnt -mf16c -mfma)
+            endif()
         endif()
     endif()
-endif()
 
-if(VULKAN_ENGINE_USE_JOLT)
-    # The shared CPU options let Jolt detect the enabled ISA from compiler macros.
-    foreach(_JOLT_FEATURE SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
-        set(USE_${_JOLT_FEATURE} OFF CACHE BOOL "Let compiler flags select Jolt ${_JOLT_FEATURE}" FORCE)
-    endforeach()
-endif()
+    if(VULKAN_ENGINE_USE_JOLT)
+        # The shared CPU options let Jolt detect the enabled ISA from compiler macros.
+        foreach(_JOLT_FEATURE SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
+            set(USE_${_JOLT_FEATURE} OFF CACHE BOOL "Let compiler flags select Jolt ${_JOLT_FEATURE}" FORCE)
+        endforeach()
+    endif()
 
-add_subdirectory(third_party)
+    add_subdirectory(third_party EXCLUDE_FROM_ALL)
 
-if(VULKAN_ENGINE_USE_JOLT AND TARGET Jolt AND
-   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$" AND
-   CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    # Jolt's AVX double-precision types can emit aligned 32-byte stack stores in
-    # shape casts. SysV callers only guarantee 16-byte stack alignment.
-    target_compile_options(Jolt PUBLIC -mstackrealign)
-endif()
+    if(VULKAN_ENGINE_USE_JOLT AND TARGET Jolt AND
+       CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$" AND
+       CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        # Jolt's AVX double-precision types can emit aligned 32-byte stack stores in
+        # shape casts. SysV callers only guarantee 16-byte stack alignment.
+        target_compile_options(Jolt PUBLIC -mstackrealign)
+    endif()
 
-if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
-    foreach(_SDL_TARGET IN ITEMS SDL2 SDL2-static)
-        if(TARGET ${_SDL_TARGET})
-            target_link_options(${_SDL_TARGET} PRIVATE /DEFAULTLIB:ucrt.lib /DEFAULTLIB:vcruntime.lib)
-            # clang-cl can conflict on SDL_endian.h _m_prefetch shim; mark pseudo-header as present for consumers.
-            target_compile_definitions(${_SDL_TARGET} INTERFACE __PRFCHWINTRIN_H=1)
-        endif()
-    endforeach()
+    if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        foreach(_SDL_TARGET IN ITEMS SDL2 SDL2-static)
+            if(TARGET ${_SDL_TARGET})
+                target_link_options(${_SDL_TARGET} PRIVATE /DEFAULTLIB:ucrt.lib /DEFAULTLIB:vcruntime.lib)
+                # clang-cl can conflict on SDL_endian.h _m_prefetch shim; mark pseudo-header as present for consumers.
+                target_compile_definitions(${_SDL_TARGET} INTERFACE __PRFCHWINTRIN_H=1)
+            endif()
+        endforeach()
+    endif()
 endif()
 
 add_subdirectory(src)
@@ -118,7 +144,9 @@ if (VULKAN_ENGINE_BUILD_TESTS AND EXISTS "${PROJECT_SOURCE_DIR}/tests/CMakeLists
 endif()
 
 option(VULKAN_ENGINE_BUILD_SHADERS "Compile GLSL shaders to SPIR-V at build time" ON)
-set(VULKAN_ENGINE_SHADER_OUTPUT_DIR "" CACHE PATH "Directory for generated SPIR-V shaders")
+if(NOT DEFINED VULKAN_ENGINE_SHADER_OUTPUT_DIR)
+    set(VULKAN_ENGINE_SHADER_OUTPUT_DIR "" CACHE PATH "Directory for generated SPIR-V shaders")
+endif()
 
 if(VULKAN_ENGINE_BUILD_SHADERS)
     if(NOT VULKAN_ENGINE_SHADER_OUTPUT_DIR)
@@ -136,40 +164,16 @@ if(VULKAN_ENGINE_BUILD_SHADERS)
         message(FATAL_ERROR "glslangValidator not found. Install the Vulkan SDK or disable shader compilation with -DVULKAN_ENGINE_BUILD_SHADERS=OFF.")
     endif()
 
-    file(GLOB_RECURSE GLSL_SOURCE_FILES
-        "${PROJECT_SOURCE_DIR}/shaders/*.frag"
-        "${PROJECT_SOURCE_DIR}/shaders/*.vert"
-        "${PROJECT_SOURCE_DIR}/shaders/*.comp"
-    )
-    file(GLOB_RECURSE GLSL_INCLUDE_FILES
-        "${PROJECT_SOURCE_DIR}/shaders/*.glsl"
-    )
-
-    set(SPIRV_BINARY_FILES "")
-    foreach(GLSL IN LISTS GLSL_SOURCE_FILES)
-        file(RELATIVE_PATH GLSL_REL "${PROJECT_SOURCE_DIR}/shaders" "${GLSL}")
-        set(SPIRV "${VULKAN_ENGINE_SHADER_OUTPUT_DIR}/${GLSL_REL}.spv")
-        get_filename_component(SPIRV_DIR "${SPIRV}" DIRECTORY)
-        add_custom_command(
-            OUTPUT "${SPIRV}"
-            # Force SPIR-V 1.5 output for broader driver compatibility (some drivers crash on SPIR-V 1.6 modules).
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${SPIRV_DIR}"
-            COMMAND "${GLSL_VALIDATOR}" -V --target-env vulkan1.2 --target-env spirv1.5
-                    "-I${PROJECT_SOURCE_DIR}/shaders"
-                    "${GLSL}" -o "${SPIRV}"
-            DEPENDS "${GLSL}" ${GLSL_INCLUDE_FILES}
-            VERBATIM
-        )
-        list(APPEND SPIRV_BINARY_FILES "${SPIRV}")
-    endforeach()
-
-    add_custom_target(shaders_spirv DEPENDS ${SPIRV_BINARY_FILES})
-    if (TARGET blackhole)
-        add_dependencies(blackhole shaders_spirv)
+    if(TARGET blackhole)
+        set(VKR_APP_SHADERS blackhole/blackhole.frag)
     endif()
+    get_target_property(renderer_src vulkan_renderer::renderer SOURCE_DIR)
+    include("${renderer_src}/cmake/shaders.cmake")
+    get_target_property(renderer_target vulkan_renderer::renderer ALIASED_TARGET)
+    add_dependencies(${renderer_target} shaders_spirv)
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VULKAN_ENGINE_BUILD_SHADERS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VULKAN_ENGINE_BUILD_SHADERS AND TARGET blackhole)
     # Install only this build's shaders and the public runtime files.
     foreach(shader IN LISTS SPIRV_BINARY_FILES)
         file(RELATIVE_PATH relative "${VULKAN_ENGINE_SHADER_OUTPUT_DIR}" "${shader}")

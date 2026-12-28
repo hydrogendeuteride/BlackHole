@@ -524,7 +524,7 @@ void OceanPass::draw_ocean(VkCommandBuffer cmd,
                                     nullptr);
             if (ctx_local->textures)
             {
-                ctx_local->textures->markSetUsed(last_material_set, ctx_local->frameIndex);
+                ctx_local->textures->markMaterialUsed(*surface.material, ctx_local->frameIndex);
             }
         }
 

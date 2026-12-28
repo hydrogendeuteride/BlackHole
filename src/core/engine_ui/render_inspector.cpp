@@ -138,10 +138,13 @@ namespace vk_engine::debug_ui
         ImGui::SliderFloat("Point depth bias", &ss.pointShadowDepthBias, 0.0f, 0.02f, "%.5f");
         ImGui::EndDisabled();
 
-        ImGui::Separator();
-        ImGui::TextUnformatted("Analytic Planet Shadow");
-        ImGui::SliderFloat("Sun angular radius (deg)", &ss.planetSunAngularRadiusDeg, 0.0f, 2.0f, "%.3f");
-        ImGui::TextWrapped("Soft penumbra for planet->scene directional shadows. Set to 0 for a hard edge.");
+        if (eng->_context->renderer.planets)
+        {
+            ImGui::Separator();
+            ImGui::TextUnformatted("Analytic Planet Shadow");
+            ImGui::SliderFloat("Sun angular radius (deg)", &ss.planetSunAngularRadiusDeg, 0.0f, 2.0f, "%.3f");
+            ImGui::TextWrapped("Soft penumbra for planet->scene directional shadows. Set to 0 for a hard edge.");
+        }
 
         ImGui::Separator();
         ImGui::TextWrapped(

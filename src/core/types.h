@@ -209,6 +209,10 @@ struct MaterialInstance {
     MaterialPipeline* pipeline;
     VkDescriptorSet materialSet;
     MaterialPass passType;
+    // Same-layout twin of materialSet. TextureCache rewrites it while idle and
+    // swaps the two, so in-flight frames never see a descriptor update.
+    VkDescriptorSet spareSet{VK_NULL_HANDLE};
+    uint32_t bindingCount{0}; // bindings 0..N-1, one descriptor each
 };
 
 struct Vertex {

@@ -155,15 +155,14 @@ void GeometryPass::draw_geometry(VkCommandBuffer cmd,
     // Texture visibility-driven residency
     if (ctxLocal->textures && !opaque_draws.empty())
     {
-        std::unordered_set<VkDescriptorSet> seen;
+        std::unordered_set<const MaterialInstance *> seen;
         seen.reserve(opaque_draws.size());
         for (uint32_t idx : opaque_draws)
         {
             const RenderObject &r = mainDrawContext.OpaqueSurfaces[idx];
-            VkDescriptorSet set = r.material ? r.material->materialSet : VK_NULL_HANDLE;
-            if (set != VK_NULL_HANDLE && seen.insert(set).second)
+            if (r.material && r.material->materialSet != VK_NULL_HANDLE && seen.insert(r.material).second)
             {
-                ctxLocal->textures->markSetUsed(set, ctxLocal->frameIndex);
+                ctxLocal->textures->markMaterialUsed(*r.material, ctxLocal->frameIndex);
             }
         }
     }
@@ -241,7 +240,7 @@ void GeometryPass::draw_geometry(VkCommandBuffer cmd,
                                     &r.material->materialSet, 0, nullptr);
             if (ctxLocal->textures)
             {
-                ctxLocal->textures->markSetUsed(r.material->materialSet, ctxLocal->frameIndex);
+                ctxLocal->textures->markMaterialUsed(*r.material, ctxLocal->frameIndex);
             }
         }
         if (r.indexBuffer != lastIndexBuffer)

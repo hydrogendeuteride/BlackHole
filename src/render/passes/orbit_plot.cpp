@@ -67,7 +67,7 @@ void OrbitPlotPass::init(EngineContext *context)
         return;
     }
 
-    const VkFormat ldr_format = _context->getSwapchain()->swapchainImageFormat();
+    const VkFormat ldr_format = SwapchainManager::sdr_format;
     const VkFormat hdr_format = _context->getSwapchain()->drawImage().imageFormat;
     const VkFormat depth_format = _context->getSwapchain()->depthImage().imageFormat;
 

@@ -1,4 +1,5 @@
 #include "hover_outline.h"
+#include "post_pipeline.h"
 
 #include <algorithm>
 #include <unordered_set>
@@ -15,7 +16,6 @@
 #include "core/pipeline/sampler.h"
 #include "render/graph/graph.h"
 #include "render/pipelines.h"
-#include "scene/planet/planet_system.h"
 #include "scene/vk_scene.h"
 
 namespace
@@ -36,8 +36,7 @@ namespace
             return false;
         }
 
-        PlanetSystem *planets = context->scene->get_planet_system();
-        return planets && planets->find_body_by_name(owner_name) != nullptr;
+        return context->scene->planet_bounds(owner_name).has_value();
     }
 
     bool is_supported_hover_owner(RenderObject::OwnerType owner_type)
@@ -298,19 +297,7 @@ void HoverOutlinePass::init(EngineContext *context)
         _singleImageLayout,
     };
     composite_info.pushConstants = {composite_pcr};
-    composite_info.configure = [this](PipelineBuilder &b)
-    {
-        b.set_input_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-        b.set_polygon_mode(VK_POLYGON_MODE_FILL);
-        b.set_cull_mode(VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE);
-        b.set_multisampling_none();
-        b.disable_depthtest();
-        b.disable_blending();
-        if (_context && _context->getSwapchain())
-        {
-            b.set_color_attachment_format(_context->getSwapchain()->swapchainImageFormat());
-        }
-    };
+    composite_info.configure = vkutil::fullscreen_config(SwapchainManager::hdr_format);
     _context->pipelines->createGraphicsPipeline("hover_outline.composite", composite_info);
 }
 
@@ -410,8 +397,8 @@ RGImageHandle HoverOutlinePass::register_graph(RenderGraph *graph, RGImageHandle
     blur_desc.extent = blur_extent;
 
     RGImageDesc ldr_desc{};
-    ldr_desc.name = "ldr.hover_outline";
-    ldr_desc.format = _context->getSwapchain()->swapchainImageFormat();
+    ldr_desc.name = "linear.hover_outline";
+    ldr_desc.format = SwapchainManager::hdr_format;
     ldr_desc.extent = draw_extent;
     ldr_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                      VK_IMAGE_USAGE_SAMPLED_BIT |
