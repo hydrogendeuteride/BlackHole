@@ -2,6 +2,7 @@
 
 #include "core/assets/texture_cache.h"
 #include "core/engine.h"
+#include "core/ui/hdr_controls.h"
 #include "core/util/logger.h"
 #include "render/passes/tonemap.h"
 #include "runtime/game_runtime.h"
@@ -27,7 +28,7 @@ bool BlackholeApp::run(Output output, const std::string &capture_path, bool veri
         _capture->path = capture_path;
     }
     if (SwapchainManager::is_hdr(output)) _preferred_hdr = output;
-    else _preferred_sdr = output;
+    else if (output != Output::Auto) _preferred_sdr = output;
     VulkanEngine engine;
     engine.init(false, output, "Blackhole",
                 {.planets = false, .particles = false, .effects = false});
@@ -423,7 +424,7 @@ void BlackholeApp::request_output(Output output)
 {
     auto *engine = _runtime->renderer();
     if (SwapchainManager::is_hdr(output)) _preferred_hdr = output;
-    else _preferred_sdr = output;
+    else if (output != Output::Auto) _preferred_sdr = output;
     engine->_swapchainManager->display.requested = output;
     engine->resize_requested = true;
 }
@@ -438,7 +439,9 @@ void BlackholeApp::draw_display()
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
     if (ImGui::Combo("Output (F10)", &mode, output_names, IM_ARRAYSIZE(output_names)))
         request_output(static_cast<Output>(mode));
-    if (!engine->resize_requested && settings.requested != swap.output())
+    if (settings.requested == Output::Auto)
+        ImGui::TextDisabled("Active: %s", output_names[int(swap.output())]);
+    else if (!engine->resize_requested && settings.requested != swap.output())
         ImGui::TextColored(ImVec4(1.f, 0.74f, 0.34f, 1.f), "Unavailable. Active: %s", output_names[int(swap.output())]);
 
 #ifdef __linux__
@@ -454,22 +457,8 @@ void BlackholeApp::draw_display()
     float exposure = _runtime->api().get_exposure();
     if (ImGui::SliderFloat("Exposure", &exposure, 0.01f, 10.f, "%.2fx", clamp | ImGuiSliderFlags_Logarithmic))
         _runtime->api().set_exposure(exposure);
-    if (!swap.hdr() && !_video_hdr)
-    {
-        ImGui::PopItemWidth();
-        return;
-    }
-    if (ImGui::SliderFloat("Peak", &settings.peak, 200.f, 2000.f, "%.0f nits", clamp))
-    {
-        settings.paper_white = std::min(settings.paper_white, settings.peak);
-        settings.ui_white = std::min(settings.ui_white, settings.peak);
-        swap.update_hdr_metadata();
-    }
-    const float max_white = std::min(400.f, settings.peak);
-    ImGui::SliderFloat("Paper white", &settings.paper_white, 60.f, max_white, "%.0f nits", clamp);
-    if (swap.hdr()) ImGui::SliderFloat("UI white", &settings.ui_white, 40.f, max_white, "%.0f nits", clamp);
-    ImGui::SliderFloat("Shoulder", &settings.shoulder, 0.5f, 2.f, "%.2f", clamp);
     ImGui::PopItemWidth();
+    render_output::hdr_controls(swap, _video_hdr);
 }
 
 void BlackholeApp::draw_ui()
@@ -490,8 +479,10 @@ void BlackholeApp::draw_ui()
 #endif
         if (ImGui::IsKeyPressed(ImGuiKey_F10, false))
         {
-            const auto requested = _runtime->renderer()->_swapchainManager->display.requested;
-            request_output(SwapchainManager::is_hdr(requested) ? _preferred_sdr : _preferred_hdr);
+            const auto &swap = *_runtime->renderer()->_swapchainManager;
+            const auto requested = swap.display.requested;
+            const bool hdr = requested == Output::Auto ? swap.hdr() : SwapchainManager::is_hdr(requested);
+            request_output(hdr ? _preferred_sdr : _preferred_hdr);
         }
         if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) _toggle_fullscreen = true;
         if (ImGui::IsKeyPressed(ImGuiKey_C, false))

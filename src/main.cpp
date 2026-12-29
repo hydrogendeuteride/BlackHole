@@ -36,7 +36,7 @@ namespace
 
     struct StartupOptions
     {
-        BlackholeApp::Output output = BlackholeApp::Output::SDR;
+        BlackholeApp::Output output = BlackholeApp::Output::Auto;
         std::string capture_path;
         bool verify_display = false;
         bool video_hdr = false;
@@ -59,7 +59,11 @@ namespace
             }
 
             const std::string value(arg);
-            if (value == "--hdr")
+            if (value == "--auto")
+                options.output = BlackholeApp::Output::Auto;
+            else if (value == "--sdr")
+                options.output = BlackholeApp::Output::SDR;
+            else if (value == "--hdr")
                 options.output = BlackholeApp::Output::ScRGB;
             else if (value == "--hdr10")
                 options.output = BlackholeApp::Output::HDR10;
