@@ -23,5 +23,5 @@ https://creativecommons.org/licenses/by/4.0/
 Canary Wharf — Andreas Mischok, Poly Haven, CC0
 https://polyhaven.com/a/canary_wharf
 
-Software notices — third_party/ and licenses/
+Software notices — renderer/LICENSE.txt, renderer/third_party/ and licenses/
 KTX-Software — https://github.com/KhronosGroup/KTX-Software/blob/v4.4.2/LICENSE.md

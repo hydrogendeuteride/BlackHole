@@ -35,7 +35,13 @@ def main():
         subprocess.run([sys.executable, str(ROOT / 'build.py'), 'release', 'windows'],
                        cwd=ROOT, check=True)
     runtime = (ROOT / 'tools/package_files.txt').read_text().splitlines()
-    for name in ('bin/blackhole.exe', 'bin/SDL2.dll', 'bin/ktx.dll', *runtime):
+    shader_root = ROOT / 'bin/shaders/renderer-shaders.txt'
+    renderer = Path(shader_root.read_text(encoding='utf-8').strip()).parent if shader_root.is_file() else ROOT / 'renderer'
+    files = {}
+    for name in runtime:
+        path = Path(name)
+        files[path] = renderer / path.relative_to('renderer') if path.parts[0] == 'renderer' else ROOT / path
+    for name in ('bin/blackhole.exe', 'bin/SDL2.dll', 'bin/ktx.dll', *files.values()):
         if not (ROOT / name).exists():
             parser.error(f'missing: {name}')
     if not (ROOT / 'bin/shaders/shaders.txt').is_file():
@@ -54,10 +60,10 @@ def main():
         (package / 'bin').mkdir(parents=True)
         for source in [ROOT / 'bin/blackhole.exe', *(ROOT / 'bin').glob('*.dll')]:
             shutil.copy2(source, package / 'bin' / source.name)
-        for name in runtime:
+        for name, source in files.items():
             target = package / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / name, target)
+            shutil.copy2(source, target)
         copy_scene(ROOT, package)
         for path in shaders:
             (package / path).parent.mkdir(parents=True, exist_ok=True)

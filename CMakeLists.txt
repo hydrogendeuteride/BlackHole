@@ -50,7 +50,7 @@ unset(_vulkan_engine_out_root)
 unset(_vulkan_engine_cfg_dir)
 
 option(VULKAN_ENGINE_BUILD_APP "Build the blackhole executable" ON)
-option(VULKAN_ENGINE_USE_JOLT "Build with Jolt Physics (vendored in third_party/JoltPhysics)" "${VULKAN_ENGINE_BUILD_APP}")
+option(VULKAN_ENGINE_USE_JOLT "Build with the renderer's Jolt Physics integration" "${VULKAN_ENGINE_BUILD_APP}")
 option(VULKAN_ENGINE_JOLT_DOUBLE_PRECISION "Build Jolt with double precision math (JPH_DOUBLE_PRECISION)" ON)
 # The renderer uses Vulkan directly. Jolt's optional GPU backends also require DXC.
 option(JPH_USE_VK "Build Jolt's Vulkan compute backend" OFF)
@@ -126,6 +126,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VULKAN_ENGINE_BUILD_SHADERS AND TARGET
     file(STRINGS tools/package_files.txt package_files)
     foreach(path IN LISTS package_files)
         get_filename_component(folder "${path}" DIRECTORY)
+        if(path MATCHES "^renderer/(.+)$")
+            set(path "${VULKAN_RENDERER_SOURCE_DIR}/${CMAKE_MATCH_1}")
+        endif()
         install(FILES "${path}" DESTINATION "./${folder}" COMPONENT blackhole)
     endforeach()
 endif()

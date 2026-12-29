@@ -15,6 +15,12 @@ The default build requires an x86-64 CPU with AVX2 and a Vulkan 1.3 GPU.
 If CMake cannot find KTX, set `CMAKE_PREFIX_PATH` to its installation directory.
 The optional Porsche model and Canary Wharf environment are excluded from Git.
 
+Initialize QuaternionEngine and its dependencies before building.
+
+```sh
+git submodule update --init --recursive renderer
+```
+
 ### Linux
 
 Install Clang, Make, and the development headers for X11 or Wayland.

@@ -50,8 +50,3 @@ __pycache__/
 
 # Video production sources and reference assets
 /video/
-
-# Vendored examples/build output
-/third_party/ImGuizmo/bin/
-/third_party/ImGuizmo/example/
-/third_party/ImGuizmo/vcpkg-example/
